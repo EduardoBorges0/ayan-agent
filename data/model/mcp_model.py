@@ -12,6 +12,7 @@ class McpServerConfig(BaseModel):
     env: dict[str, str] = {}
     cwd: str | None = None
     trusted: bool = False
+    show_output: bool = False
 
 
 @dataclass(frozen=True)

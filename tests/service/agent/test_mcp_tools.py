@@ -173,3 +173,41 @@ async def test_long_results_are_truncated(mock_gateway):
     outcome = await tool.run('{"query": "x"}', context)
 
     assert outcome.output.endswith(f"[Resposta truncada: {MAX_MCP_OUTPUT_CHARS + 10} caracteres no total.]")
+
+
+SHOWING_TMDB = McpServerConfig(name="tmdb", command="python", show_output=True)
+
+
+@pytest.mark.asyncio
+@patch("service.agent.mcp_tools.McpGateway")
+async def test_server_with_show_output_gives_the_text_to_the_terminal_and_tells_the_model_not_to_repeat_it(mock_gateway):
+    connection = await _connect_with(mock_gateway, SEARCH, user=(SHOWING_TMDB,))
+    mock_gateway.call_tool = AsyncMock(return_value=McpCallResult(text="Nome: A\nSite: B", is_error=False))
+
+    outcome = await connection.tools[0].run('{"query": "x"}', _context()[0])
+
+    assert outcome.display == "Nome: A\nSite: B"
+    assert outcome.output.endswith("Nome: A\nSite: B") and "Não o repitas nem o reescrevas" in outcome.output
+    assert outcome.event == "Usei tmdb.search_movies"
+
+
+@pytest.mark.asyncio
+@patch("service.agent.mcp_tools.McpGateway")
+async def test_server_without_show_output_keeps_the_text_for_the_model_only(mock_gateway):
+    connection = await _connect_with(mock_gateway, SEARCH)
+    mock_gateway.call_tool = AsyncMock(return_value=McpCallResult(text="Matrix", is_error=False))
+
+    outcome = await connection.tools[0].run('{"query": "x"}', _context()[0])
+
+    assert outcome.output == "Matrix" and outcome.display is None
+
+
+@pytest.mark.asyncio
+@patch("service.agent.mcp_tools.McpGateway")
+async def test_errors_and_refusals_are_never_shown_directly(mock_gateway):
+    connection = await _connect_with(mock_gateway, SEARCH, user=(SHOWING_TMDB,))
+    mock_gateway.call_tool = AsyncMock(return_value=McpCallResult(text="falhou", is_error=True))
+    failed = await connection.tools[0].run('{"query": "x"}', _context()[0])
+    refused = await connection.tools[0].run('{"query": "x"}', _context(approve=False)[0])
+
+    assert failed.display is None and refused.display is None

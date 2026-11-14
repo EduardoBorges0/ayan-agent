@@ -57,3 +57,23 @@ def test_lastfm_key_is_stored_in_and_read_from_keyring(mock_keyring):
     mock_keyring.set_password.assert_called_once_with("ayan", "lastfm_api_key", "chave-nova")
     assert user_settings.get_lastfm_api_key() == "chave-guardada"
     mock_keyring.get_password.assert_called_once_with("ayan", "lastfm_api_key")
+
+
+@patch("config.user_settings.keyring")
+@patch("config.user_settings.SERPAPI_API_KEY", "chave-do-ambiente")
+def test_serpapi_env_key_takes_priority_over_stored_key(mock_keyring):
+    mock_keyring.get_password.return_value = "chave-guardada"
+
+    assert user_settings.get_serpapi_api_key() == "chave-do-ambiente"
+
+
+@patch("config.user_settings.keyring")
+@patch("config.user_settings.SERPAPI_API_KEY", None)
+def test_serpapi_key_is_stored_in_and_read_from_keyring(mock_keyring):
+    mock_keyring.get_password.return_value = "chave-guardada"
+
+    user_settings.save_serpapi_api_key("chave-nova")
+
+    mock_keyring.set_password.assert_called_once_with("ayan", "serpapi_api_key", "chave-nova")
+    assert user_settings.get_serpapi_api_key() == "chave-guardada"
+    mock_keyring.get_password.assert_called_once_with("ayan", "serpapi_api_key")

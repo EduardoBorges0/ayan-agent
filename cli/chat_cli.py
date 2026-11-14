@@ -14,6 +14,7 @@ from data.model.chat_model import MAX_HISTORY_MESSAGES, ChatMessage
 from data.model.mcp_model import McpServerConfig
 from load_env import MCP_CONFIG_PATH, PERSONALITY_PATH
 from mcp_servers.lastfm_mcp.service.credentials_service import CredentialsService as LastFmCredentialsService
+from mcp_servers.outfit_mcp.service.credentials_service import CredentialsService as OutfitCredentialsService
 from mcp_servers.tmdb_mcp.service.credentials_service import CredentialsService as TmdbCredentialsService
 from service.agent.agent_service import AgentService
 from service.agent.computer_tools import initial_approved_folders
@@ -115,10 +116,16 @@ def run_chat(
 
         for event in result["data"].events:
             write(f"  · {event}")
-        reply = result["data"].reply
+        displays = result["data"].displays
+        for display in displays:
+            write(f"\n{display}")
+        reply = result["data"].reply.strip()
+        # O que o terminal mostrou entra também no histórico, para o Ayan poder responder a perguntas sobre isso.
         # O limite de tamanho do ChatMessage protege o input do utilizador, não a resposta do modelo.
-        history.append(ChatMessage.model_construct(role="assistant", content=reply))
-        write(f"\nAyan: {reply}")
+        remembered = "\n\n".join(part for part in (*displays, reply) if part)
+        history.append(ChatMessage.model_construct(role="assistant", content=remembered))
+        if reply:
+            write(f"\nAyan: {reply}")
 
 
 def _show_memories(write: Callable[[str], None], run: Runner) -> None:
@@ -238,6 +245,7 @@ def configure(run: Runner) -> None:
         print("Atenção: a variável OPENAI_API_KEY está definida e tem prioridade sobre a chave guardada.")
     configure_tmdb(run)
     configure_lastfm(run)
+    configure_serpapi(run)
 
 
 def configure_tmdb(
@@ -290,6 +298,32 @@ def configure_lastfm(
                   "Tenta mais tarde com 'ayan config'.")
             return
         write("O Last.fm rejeitou esta chave. Confirma-a e tenta novamente.")
+
+
+def configure_serpapi(
+    run: Runner,
+    read_secret: Callable[[str], str] = getpass.getpass,
+    write: Callable[[str], None] = print,
+) -> None:
+    hint = "Enter para manter a atual" if user_settings.get_serpapi_api_key() else "Enter para saltar"
+    write(
+        "\nSerpApi (opcional): permite ao agente analisar uma foto, separar as peças de roupa e pesquisar "
+        "cada uma no Google Lens. A chave está em https://serpapi.com/manage-api-key"
+    )
+    while True:
+        api_key = read_secret(f"Chave API da SerpApi ({hint}): ").strip()
+        if not api_key:
+            return
+        result = run(OutfitCredentialsService.validate_key(api_key))
+        if result["success"]:
+            user_settings.save_serpapi_api_key(result["data"])
+            write("Chave da SerpApi validada e guardada no Gestor de Credenciais do Windows.")
+            return
+        if result["error"] != "invalid_key":
+            write(f"Não foi possível contactar a SerpApi para validar a chave ({result.get('detail')}). "
+                  "Tenta mais tarde com 'ayan config'.")
+            return
+        write("A SerpApi rejeitou esta chave. Confirma-a e tenta novamente.")
 
 
 def logout() -> None:

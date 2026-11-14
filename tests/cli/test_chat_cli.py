@@ -2,7 +2,7 @@ import asyncio
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from cli.chat_cli import _build_parser, configure_lastfm, configure_tmdb, confirm_action, run_chat
+from cli.chat_cli import _build_parser, configure_lastfm, configure_serpapi, configure_tmdb, confirm_action, run_chat
 from data.model.agent_model import AgentReply, AgentTool, ToolContext, ToolDefinition
 from data.model.chat_model import ChatMessage, CompactedConversation
 from data.model.memory_model import Memory
@@ -359,3 +359,87 @@ def test_clear_command_discards_the_conversation_summary(mock_agent, mock_summar
 
     assert mock_summary.compact.call_args_list[0].args[1] is None
     assert mock_summary.compact.call_args_list[1].args[1] is None
+
+
+@patch("cli.chat_cli.OutfitCredentialsService")
+@patch("cli.chat_cli.user_settings")
+def test_serpapi_step_is_skipped_with_enter(mock_settings, mock_credentials):
+    mock_settings.get_serpapi_api_key.return_value = None
+    mock_credentials.validate_key = AsyncMock()
+
+    configure_serpapi(asyncio.run, read_secret=lambda _: "", write=lambda _: None)
+
+    mock_credentials.validate_key.assert_not_called()
+    mock_settings.save_serpapi_api_key.assert_not_called()
+
+
+@patch("cli.chat_cli.OutfitCredentialsService")
+@patch("cli.chat_cli.user_settings")
+def test_serpapi_key_is_saved_only_after_serpapi_accepts_it(mock_settings, mock_credentials):
+    mock_settings.get_serpapi_api_key.return_value = None
+    mock_credentials.validate_key = AsyncMock(side_effect=[
+        {"success": False, "error": "invalid_key"},
+        {"success": True, "data": "chave-boa"},
+    ])
+    output: list[str] = []
+
+    configure_serpapi(asyncio.run, read_secret=_scripted_input("chave-errada", "chave-boa"), write=output.append)
+
+    mock_settings.save_serpapi_api_key.assert_called_once_with("chave-boa")
+    assert any("rejeitou" in line for line in output)
+
+
+@patch("cli.chat_cli.OutfitCredentialsService")
+@patch("cli.chat_cli.user_settings")
+def test_serpapi_step_gives_up_when_serpapi_cannot_be_reached(mock_settings, mock_credentials):
+    mock_settings.get_serpapi_api_key.return_value = None
+    mock_credentials.validate_key = AsyncMock(
+        return_value={"success": False, "error": "serpapi_unavailable", "detail": "falha de rede (ConnectError)"}
+    )
+    read_secret = MagicMock(return_value="uma-chave")
+
+    configure_serpapi(asyncio.run, read_secret=read_secret, write=lambda _: None)
+
+    read_secret.assert_called_once()
+    mock_settings.save_serpapi_api_key.assert_not_called()
+
+
+@patch("cli.chat_cli.AgentService")
+def test_tool_displays_are_printed_untouched_before_the_short_reply(mock_service):
+    shown = "[camiseta] branca\n\nNome: A\nSite: B\nLink: https://x.example"
+    mock_service.reply = AsyncMock(return_value={
+        "success": True, "data": AgentReply(reply="Queres mais?", events=["Usei outfit.x"], displays=[shown]),
+    })
+    output: list[str] = []
+
+    run_chat(_scripted_input("olha esta foto"), output.append, asyncio.run, CONTEXT)
+
+    assert output.index(f"\n{shown}") > output.index("  · Usei outfit.x")
+    assert output.index("\nAyan: Queres mais?") > output.index(f"\n{shown}")
+
+
+@patch("cli.chat_cli.AgentService")
+def test_no_empty_ayan_line_when_the_model_adds_nothing_after_a_display(mock_service):
+    mock_service.reply = AsyncMock(return_value={
+        "success": True, "data": AgentReply(reply="  ", displays=["resultado"]),
+    })
+    output: list[str] = []
+
+    run_chat(_scripted_input("olha esta foto"), output.append, asyncio.run, CONTEXT)
+
+    assert "\nresultado" in output
+    assert not any(line.startswith("\nAyan:") for line in output)
+
+
+@patch("cli.chat_cli.AgentService")
+def test_what_was_displayed_is_part_of_the_history_for_follow_up_questions(mock_service):
+    mock_service.reply = AsyncMock(side_effect=[
+        {"success": True, "data": AgentReply(reply="Queres mais?", displays=["Nome: A\nSite: B"])},
+        _ok("Claro."),
+    ])
+
+    run_chat(_scripted_input("olha esta foto", "e o primeiro?"), lambda _: None, asyncio.run, CONTEXT)
+
+    second_call = mock_service.reply.call_args_list[1].args[0]
+    assert second_call[1].role == "assistant"
+    assert second_call[1].content == "Nome: A\nSite: B\n\nQueres mais?"

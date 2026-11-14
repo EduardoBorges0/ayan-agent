@@ -29,4 +29,19 @@ def builtin_server_configs() -> list[McpServerConfig]:
             env={"LASTFM_API_KEY": lastfm_api_key},
             trusted=True,
         ))
+    serpapi_api_key = user_settings.get_serpapi_api_key()
+    openai_api_key = user_settings.get_api_key()
+    openai_model = user_settings.get_model()
+    if serpapi_api_key and openai_api_key and openai_model:
+        # Não é "trusted": recebe um caminho de ficheiro e envia imagens para a OpenAI e a SerpApi,
+        # por isso o agente pede aprovação (mostrando o caminho) antes da primeira utilização.
+        servers.append(McpServerConfig(
+            name="outfit",
+            command=sys.executable,
+            args=["-m", "mcp_servers.outfit_mcp"],
+            cwd=str(PROJECT_ROOT),
+            env={"SERPAPI_API_KEY": serpapi_api_key, "OPENAI_API_KEY": openai_api_key, "OPENAI_MODEL": openai_model},
+            trusted=False,
+            show_output=True,
+        ))
     return servers

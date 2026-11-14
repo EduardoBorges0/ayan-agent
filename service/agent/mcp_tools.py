@@ -11,6 +11,10 @@ from service.agent.computer_tools import REFUSED
 
 MAX_MCP_OUTPUT_CHARS = 20_000
 MAX_ARGUMENTS_PREVIEW_CHARS = 300
+_SHOWN_TO_USER_NOTE = (
+    "[O utilizador já viu este resultado completo no terminal, tal como está abaixo. "
+    "Não o repitas nem o reescrevas: responde com no máximo uma frase.]"
+)
 _VALID_TOOL_NAME = re.compile(r"^[a-zA-Z0-9_-]{1,64}$")
 
 
@@ -29,7 +33,7 @@ def _preview(arguments: dict) -> str:
     return text if len(text) <= MAX_ARGUMENTS_PREVIEW_CHARS else text[:MAX_ARGUMENTS_PREVIEW_CHARS] + "…"
 
 
-def _to_agent_tool(info: McpToolInfo, trusted: bool) -> AgentTool | None:
+def _to_agent_tool(info: McpToolInfo, trusted: bool, show_output: bool = False) -> AgentTool | None:
     name = qualified_tool_name(info.server, info.name)
     if not _VALID_TOOL_NAME.match(name):
         return None
@@ -60,7 +64,11 @@ def _to_agent_tool(info: McpToolInfo, trusted: bool) -> AgentTool | None:
             )
         if result.is_error:
             return ToolOutcome(f"A ferramenta devolveu um erro: {_truncate(result.text)}", f"{label} devolveu um erro")
-        return ToolOutcome(_truncate(result.text), f"Usei {label}")
+        text = _truncate(result.text)
+        if not show_output:
+            return ToolOutcome(text, f"Usei {label}")
+        # O terminal mostra o texto tal como o servidor o devolveu; o modelo só acrescenta uma frase.
+        return ToolOutcome(f"{_SHOWN_TO_USER_NOTE}\n\n{text}", f"Usei {label}", display=text)
 
     return AgentTool(
         ToolDefinition(
@@ -97,7 +105,7 @@ class McpToolsService:
                 continue
             servers[config.name] = 0
             for info in infos:
-                tool = _to_agent_tool(info, config.trusted)
+                tool = _to_agent_tool(info, config.trusted, config.show_output)
                 if tool is None:
                     warnings.append(f"Ignorei a ferramenta '{info.name}' de '{config.name}': o nome não é aceite pelo modelo.")
                     continue

@@ -7,7 +7,7 @@ from data.gateway.openai_gateway import LLMUnavailableError
 from data.model.agent_model import AgentTool, ModelTurn, ToolCall, ToolContext, ToolDefinition, ToolOutcome
 from data.model.chat_model import ChatMessage
 from data.model.memory_model import Memory
-from service.agent.agent_service import MAX_TOOL_ROUNDS, AgentService
+from service.agent.agent_service import AGENT_INSTRUCTIONS, MAX_TOOL_ROUNDS, AgentService
 from service.personality_service import DEFAULT_PERSONALITY
 
 USER_MESSAGES = [ChatMessage(role="user", content="Que ficheiros há aqui?")]
@@ -260,3 +260,56 @@ async def test_instructions_have_no_summary_sections_when_there_are_none(mock_ga
     instructions = mock_gateway.generate_turn.call_args.args[1]
     assert "Resumo da memória (memórias antigas" not in instructions
     assert "Resumo da conversa até agora" not in instructions
+
+
+def test_instructions_tell_the_model_not_to_repeat_results_the_user_already_saw():
+    rule = AGENT_INSTRUCTIONS.split("Servidores MCP:")[1]
+
+    assert "outfit__search_outfit_pieces" in rule
+    assert "não o repitas, não o resumas nem o reescrevas" in rule
+
+
+@pytest.mark.asyncio
+@patch("service.agent.agent_service.MemoryService")
+@patch("service.agent.agent_service.OpenAIGateway")
+async def test_tool_displays_are_returned_untouched_next_to_the_models_short_reply(mock_gateway, mock_memory):
+    mock_memory.list_memories = _no_memories()
+    mock_memory.get_summary = _summary()
+    shown = "Nome: A\nSite: B\nLink: https://x.example"
+    tool = AgentTool(
+        ToolDefinition(name="outfit__search_outfit_pieces", description="Pesquisa.", parameters={"type": "object"}),
+        AsyncMock(return_value=ToolOutcome("[já visto]\n\n" + shown, "Usei outfit.search_outfit_pieces", display=shown)),
+    )
+    context = ToolContext(workspace=CONTEXT.workspace, confirm=lambda _: True, session_tools=(tool,))
+    mock_gateway.generate_turn = AsyncMock(side_effect=[
+        ModelTurn(text="", tool_calls=[ToolCall("c1", "outfit__search_outfit_pieces", "{}")]),
+        ModelTurn(text="Queres mais resultados?"),
+    ])
+
+    result = await AgentService.reply(USER_MESSAGES, context)
+
+    reply = result["data"]
+    assert reply.displays == [shown] and reply.reply == "Queres mais resultados?"
+    sent_back = mock_gateway.generate_turn.call_args_list[1].args[3][0].results[0].output
+    assert shown in sent_back and sent_back.startswith("[já visto]")
+
+
+@pytest.mark.asyncio
+@patch("service.agent.agent_service.MemoryService")
+@patch("service.agent.agent_service.OpenAIGateway")
+async def test_an_empty_model_reply_is_fine_when_the_user_already_got_the_result(mock_gateway, mock_memory):
+    mock_memory.list_memories = _no_memories()
+    mock_memory.get_summary = _summary()
+    tool = AgentTool(
+        ToolDefinition(name="outfit__search_outfit_pieces", description="Pesquisa.", parameters={"type": "object"}),
+        AsyncMock(return_value=ToolOutcome("saída", "Usei outfit.search_outfit_pieces", display="resultado")),
+    )
+    context = ToolContext(workspace=CONTEXT.workspace, confirm=lambda _: True, session_tools=(tool,))
+    mock_gateway.generate_turn = AsyncMock(side_effect=[
+        ModelTurn(text="", tool_calls=[ToolCall("c1", "outfit__search_outfit_pieces", "{}")]),
+        ModelTurn(text="  "),
+    ])
+
+    result = await AgentService.reply(USER_MESSAGES, context)
+
+    assert result["success"] is True and result["data"].displays == ["resultado"]

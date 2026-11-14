@@ -41,6 +41,8 @@ class ModelTurn:
 class AgentReply:
     reply: str
     events: list[str] = field(default_factory=list)
+    # Textos que o terminal mostra tal como estão, sem passarem pelo modelo.
+    displays: list[str] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -56,6 +58,7 @@ class ToolContext:
 class ToolOutcome:
     output: str
     event: str | None = None
+    display: str | None = None
 
 
 @dataclass(frozen=True)
