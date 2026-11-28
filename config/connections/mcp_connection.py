@@ -1,13 +1,14 @@
 import asyncio
 import logging
+from collections.abc import Callable
 from contextlib import AsyncExitStack
+from typing import TextIO
 
 from mcp import ClientSession
 from mcp.client.stdio import StdioServerParameters, stdio_client
 from mcp.types import Implementation
 
-from data.model.mcp_model import McpServerConfig
-from load_env import MCP_TIMEOUT_SECONDS, USER_CONFIG_DIR
+from load_env import MCP_TIMEOUT_SECONDS
 
 logger = logging.getLogger(__name__)
 
@@ -25,11 +26,13 @@ class McpConnect:
     _stop: asyncio.Event | None = None
 
     @classmethod
-    async def start(cls, servers: list[McpServerConfig]) -> dict[str, str]:
+    async def start(
+        cls, servers: dict[str, StdioServerParameters], open_log: Callable[[str], TextIO],
+    ) -> dict[str, str]:
         failures: dict[str, str] = {}
         ready = asyncio.Event()
         cls._stop = asyncio.Event()
-        cls._owner = asyncio.create_task(cls._hold_sessions(servers, failures, ready))
+        cls._owner = asyncio.create_task(cls._hold_sessions(servers, open_log, failures, ready))
         await ready.wait()
         return failures
 
@@ -49,14 +52,17 @@ class McpConnect:
         return cls._sessions.get(server)
 
     @classmethod
-    async def _hold_sessions(cls, servers: list[McpServerConfig], failures: dict[str, str], ready: asyncio.Event):
+    async def _hold_sessions(
+        cls, servers: dict[str, StdioServerParameters], open_log: Callable[[str], TextIO],
+        failures: dict[str, str], ready: asyncio.Event,
+    ):
         try:
             async with AsyncExitStack() as stack:
-                for server in servers:
+                for name, parameters in servers.items():
                     try:
-                        cls._sessions[server.name] = await cls._open(stack, server)
+                        cls._sessions[name] = await cls._open(stack, name, parameters, open_log)
                     except Exception as exc:
-                        failures[server.name] = describe_error(exc)
+                        failures[name] = describe_error(exc)
                 ready.set()
                 await cls._stop.wait()
         finally:
@@ -64,16 +70,12 @@ class McpConnect:
             ready.set()
 
     @staticmethod
-    async def _open(stack: AsyncExitStack, server: McpServerConfig) -> ClientSession:
-        USER_CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    async def _open(
+        stack: AsyncExitStack, name: str, parameters: StdioServerParameters, open_log: Callable[[str], TextIO],
+    ) -> ClientSession:
         server_stack = AsyncExitStack()
         try:
-            log_file = server_stack.enter_context(
-                open(USER_CONFIG_DIR / f"mcp-{server.name}.log", "a", encoding="utf-8")
-            )
-            parameters = StdioServerParameters(
-                command=server.command, args=server.args, env=server.env or None, cwd=server.cwd
-            )
+            log_file = server_stack.enter_context(open_log(name))
             read, write = await server_stack.enter_async_context(stdio_client(parameters, errlog=log_file))
             session = await server_stack.enter_async_context(ClientSession(
                 read, write,

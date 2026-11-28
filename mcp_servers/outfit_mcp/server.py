@@ -6,11 +6,12 @@ canal do protocolo MCP.
 """
 
 from contextlib import asynccontextmanager
+from dataclasses import asdict
 from typing import Annotated
 
 from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
-from mcp.types import ToolAnnotations
+from mcp.types import CallToolResult, TextContent, ToolAnnotations
 from pydantic import Field
 
 from mcp_servers.outfit_mcp.config.connections.openai_vision_connection import OpenAIVisionConnect
@@ -97,8 +98,10 @@ def _unwrap(result: dict) -> str:
 
 
 @mcp.tool(annotations=_ANNOTATIONS)
-async def search_outfit_pieces(photo_path: PhotoPath, max_matches: MaxMatches = 5, language: Language = None) -> str:
+async def search_outfit_pieces(photo_path: PhotoPath, max_matches: MaxMatches = 5, language: Language = None) -> CallToolResult:
     """Analisa uma foto de uma pessoa vestida, separa as peças de roupa e acessórios e pesquisa cada
     uma no Google Lens. Devolve texto já formatado: por peça, a categoria e a descrição e, para cada
     produto, as linhas Nome, Site e Link. Só os recortes das peças são enviados para a pesquisa."""
-    return _unwrap(await OutfitSearchService.search_pieces(photo_path, max_matches, language))
+    result = await OutfitSearchService.search_pieces(photo_path, max_matches, language)
+    text = _unwrap(result)
+    return CallToolResult(content=[TextContent(text=text)], structured_content=asdict(result["data"]))

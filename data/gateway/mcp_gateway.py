@@ -1,10 +1,13 @@
 import json
+from typing import TextIO
 
 from mcp import ClientSession
+from mcp.client.stdio import StdioServerParameters
 from mcp.types import CallToolResult, PaginatedRequestParams, TextContent
 
 from config.connections.mcp_connection import McpConnect, describe_error
-from data.model.mcp_model import McpCallResult, McpToolInfo
+from data.model.mcp_model import McpCallResult, McpServerConfig, McpToolInfo
+from load_env import USER_CONFIG_DIR
 
 
 class McpUnavailableError(Exception):
@@ -30,7 +33,26 @@ def _content_text(result: CallToolResult) -> str:
     return "\n".join(parts)
 
 
+def _open_server_log(name: str) -> TextIO:
+    USER_CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    return (USER_CONFIG_DIR / f"mcp-{name}.log").open("a", encoding="utf-8")
+
+
 class McpGateway:
+    @staticmethod
+    async def start(configs: list[McpServerConfig]) -> dict[str, str]:
+        servers = {
+            config.name: StdioServerParameters(
+                command=config.command, args=config.args, env=config.env or None, cwd=config.cwd,
+            )
+            for config in configs
+        }
+        return await McpConnect.start(servers, _open_server_log)
+
+    @staticmethod
+    async def stop() -> None:
+        await McpConnect.stop()
+
     @staticmethod
     async def list_tools(server: str) -> list[McpToolInfo]:
         session = _session(server)
@@ -58,4 +80,6 @@ class McpGateway:
             raise McpUnavailableError(describe_error(exc)) from exc
         if not isinstance(result, CallToolResult):
             return McpCallResult(text="O servidor pediu interação adicional, que o ayan ainda não suporta.", is_error=True)
-        return McpCallResult(text=_content_text(result), is_error=bool(result.is_error))
+        return McpCallResult(
+            text=_content_text(result), is_error=bool(result.is_error), structured=result.structured_content
+        )

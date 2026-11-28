@@ -43,15 +43,15 @@ def initial_approved_folders(workspace: Path) -> set[Path]:
     return set() if is_broad_folder(workspace) else {workspace}
 
 
-def _has_read_access(path: Path, folder: Path, context: ToolContext, action: str) -> bool:
+async def _has_read_access(path: Path, folder: Path, context: ToolContext, action: str) -> bool:
     if any(path.is_relative_to(approved) for approved in context.approved_folders):
         return True
     if is_broad_folder(folder):
-        return context.confirm(
+        return await context.request_approval(
             f"{action}\n    Esta autorização vale só para este acesso, porque {folder} é uma pasta "
             "demasiado ampla para aprovar por inteiro."
         )
-    if context.confirm(f"aceder à pasta {folder} (e subpastas) durante esta sessão, para {action}"):
+    if await context.request_approval(f"aceder à pasta {folder} (e subpastas) durante esta sessão, para {action}"):
         context.approved_folders.add(folder)
         return True
     return False
@@ -74,17 +74,17 @@ def _truncate(text: str) -> str:
 
 async def _read_file(arguments: str, context: ToolContext) -> ToolOutcome:
     path = _resolve(_PathArgs.model_validate_json(arguments).path, context.workspace)
-    if not _has_read_access(path, path.parent, context, f"ler o ficheiro {path}"):
-        return ToolOutcome(REFUSED, f"Recusaste a leitura de {path}")
+    if not await _has_read_access(path, path.parent, context, f"ler o ficheiro {path}"):
+        return ToolOutcome(REFUSED, f"Recusaste a leitura de {path}", status="refused")
     try:
         content = await asyncio.to_thread(FilesystemGateway.read_bytes, path, MAX_FILE_BYTES)
     except OSError as exc:
         reason = exc.strerror or str(exc)
-        return ToolOutcome(f"Erro ao ler {path}: {reason}", f"Não consegui ler {path}: {reason}")
+        return ToolOutcome(f"Erro ao ler {path}: {reason}", f"Não consegui ler {path}: {reason}", status="error")
     if b"\x00" in content.data:
         return ToolOutcome(
             f"Erro: {path} parece ser um ficheiro binário e não pode ser lido como texto.",
-            f"Não li {path}: é um ficheiro binário",
+            f"Não li {path}: é um ficheiro binário", status="error",
         )
 
     truncated = content.total_size > MAX_FILE_BYTES
@@ -96,13 +96,13 @@ async def _read_file(arguments: str, context: ToolContext) -> ToolOutcome:
 
 async def _list_directory(arguments: str, context: ToolContext) -> ToolOutcome:
     path = _resolve(_PathArgs.model_validate_json(arguments).path, context.workspace)
-    if not _has_read_access(path, path, context, f"listar a pasta {path}"):
-        return ToolOutcome(REFUSED, f"Recusaste a listagem de {path}")
+    if not await _has_read_access(path, path, context, f"listar a pasta {path}"):
+        return ToolOutcome(REFUSED, f"Recusaste a listagem de {path}", status="refused")
     try:
         entries = await asyncio.to_thread(FilesystemGateway.list_directory, path)
     except OSError as exc:
         reason = exc.strerror or str(exc)
-        return ToolOutcome(f"Erro ao listar {path}: {reason}", f"Não consegui listar {path}: {reason}")
+        return ToolOutcome(f"Erro ao listar {path}: {reason}", f"Não consegui listar {path}: {reason}", status="error")
 
     entries.sort(key=lambda entry: (not entry.is_dir, entry.name.casefold()))
     lines = [
@@ -131,18 +131,18 @@ def _format_command_result(result: CommandResult) -> tuple[str, str]:
 async def _run_powershell(arguments: str, context: ToolContext) -> ToolOutcome:
     command = _CommandArgs.model_validate_json(arguments).command.strip()
     if not command:
-        return ToolOutcome("Erro: o comando está vazio.")
-    if not context.confirm(f"executar no PowerShell (em {context.workspace}):\n    {command}"):
-        return ToolOutcome(REFUSED, "Recusaste o comando.")
+        return ToolOutcome("Erro: o comando está vazio.", status="error")
+    if not await context.request_approval(f"executar no PowerShell (em {context.workspace}):\n    {command}"):
+        return ToolOutcome(REFUSED, "Recusaste o comando.", status="refused")
     try:
         result = await asyncio.to_thread(
             PowerShellGateway.run, command, context.workspace, AGENT_COMMAND_TIMEOUT_SECONDS
         )
     except OSError as exc:
         reason = exc.strerror or str(exc)
-        return ToolOutcome(f"Erro ao iniciar o PowerShell: {reason}", f"Não consegui iniciar o PowerShell: {reason}")
+        return ToolOutcome(f"Erro ao iniciar o PowerShell: {reason}", f"Não consegui iniciar o PowerShell: {reason}", status="error")
     output, status = _format_command_result(result)
-    return ToolOutcome(output, status)
+    return ToolOutcome(output, status, status="completed" if result.exit_code == 0 else "error")
 
 
 _PATH_PARAMETERS = {

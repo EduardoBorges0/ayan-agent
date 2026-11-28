@@ -23,7 +23,7 @@ class _ForgetMemoryArgs(BaseModel):
 async def _save_memory(arguments: str, _context: ToolContext) -> ToolOutcome:
     result = await MemoryService.remember(_SaveMemoryArgs.model_validate_json(arguments).content)
     if not result["success"]:
-        return ToolOutcome(f"Erro: {_MEMORY_ERRORS[result['error']]}.")
+        return ToolOutcome(f"Erro: {_MEMORY_ERRORS[result['error']]}.", status="error")
     memory = result["data"]
     return ToolOutcome(f"Memória guardada com o número {memory.id}.", f"Guardei na memória: {memory.content}")
 
@@ -31,7 +31,7 @@ async def _save_memory(arguments: str, _context: ToolContext) -> ToolOutcome:
 async def _forget_memory(arguments: str, _context: ToolContext) -> ToolOutcome:
     result = await MemoryService.forget(_ForgetMemoryArgs.model_validate_json(arguments).memory_id)
     if not result["success"]:
-        return ToolOutcome(f"Erro: {_MEMORY_ERRORS[result['error']]}.")
+        return ToolOutcome(f"Erro: {_MEMORY_ERRORS[result['error']]}.", status="error")
     return ToolOutcome("Memória apagada.", f"Esqueci: {result['data'].content}")
 
 

@@ -1,18 +1,16 @@
 import json
 import re
 
-from config.builtin_mcp_servers import builtin_server_configs
-from config.connections.mcp_connection import McpConnect
-from config.mcp_settings import load_server_configs
 from data.gateway.mcp_gateway import McpGateway, McpUnavailableError
 from data.model.agent_model import AgentTool, ToolContext, ToolDefinition, ToolOutcome
 from data.model.mcp_model import McpConnection, McpToolInfo
 from service.agent.computer_tools import REFUSED
+from service.mcp_catalog_service import builtin_server_configs, load_server_configs
 
 MAX_MCP_OUTPUT_CHARS = 20_000
 MAX_ARGUMENTS_PREVIEW_CHARS = 300
 _SHOWN_TO_USER_NOTE = (
-    "[O utilizador já viu este resultado completo no terminal, tal como está abaixo. "
+    "[O utilizador verá este resultado completo, tal como está abaixo. "
     "Não o repitas nem o reescrevas: responde com no máximo uma frase.]"
 )
 _VALID_TOOL_NAME = re.compile(r"^[a-zA-Z0-9_-]{1,64}$")
@@ -45,14 +43,14 @@ def _to_agent_tool(info: McpToolInfo, trusted: bool, show_output: bool = False) 
         except json.JSONDecodeError:
             parsed = None
         if not isinstance(parsed, dict):
-            return ToolOutcome("Erro: argumentos inválidos.")
+            return ToolOutcome("Erro: argumentos inválidos.", status="error")
 
         if not trusted and name not in context.approved_tools:
-            if not context.confirm(
+            if not await context.request_approval(
                 f"usar a ferramenta '{info.name}' do servidor MCP '{info.server}' durante esta sessão\n"
                 f"    Argumentos deste pedido: {_preview(parsed)}"
             ):
-                return ToolOutcome(REFUSED, f"Recusaste {label}")
+                return ToolOutcome(REFUSED, f"Recusaste {label}", status="refused")
             context.approved_tools.add(name)
 
         try:
@@ -60,15 +58,18 @@ def _to_agent_tool(info: McpToolInfo, trusted: bool, show_output: bool = False) 
         except McpUnavailableError as exc:
             return ToolOutcome(
                 f"Erro ao contactar o servidor MCP '{info.server}': {exc.reason}",
-                f"Não consegui usar {label}: {exc.reason}",
+                f"Não consegui usar {label}: {exc.reason}", status="error",
             )
         if result.is_error:
-            return ToolOutcome(f"A ferramenta devolveu um erro: {_truncate(result.text)}", f"{label} devolveu um erro")
+            return ToolOutcome(f"A ferramenta devolveu um erro: {_truncate(result.text)}", f"{label} devolveu um erro", status="error")
         text = _truncate(result.text)
         if not show_output:
             return ToolOutcome(text, f"Usei {label}")
         # O terminal mostra o texto tal como o servidor o devolveu; o modelo só acrescenta uma frase.
-        return ToolOutcome(f"{_SHOWN_TO_USER_NOTE}\n\n{text}", f"Usei {label}", display=text)
+        display_data = None
+        if info.server == "outfit" and result.structured and isinstance(result.structured.get("pieces"), list):
+            display_data = {"kind": "outfit_results", "pieces": result.structured["pieces"]}
+        return ToolOutcome(f"{_SHOWN_TO_USER_NOTE}\n\n{text}", f"Usei {label}", display=text, display_data=display_data)
 
     return AgentTool(
         ToolDefinition(
@@ -77,6 +78,7 @@ def _to_agent_tool(info: McpToolInfo, trusted: bool, show_output: bool = False) 
             parameters=info.input_schema or {"type": "object", "properties": {}},
         ),
         run,
+        requires_approval=not trusted,
     )
 
 
@@ -90,7 +92,7 @@ class McpToolsService:
         if not configs:
             return {"success": True, "data": McpConnection(warnings=warnings)}
 
-        failures = await McpConnect.start(configs)
+        failures = await McpGateway.start(configs)
         warnings += [f"Não consegui ligar ao servidor MCP '{name}': {reason}" for name, reason in failures.items()]
 
         tools: list[AgentTool] = []
@@ -116,4 +118,4 @@ class McpToolsService:
 
     @staticmethod
     async def disconnect() -> None:
-        await McpConnect.stop()
+        await McpGateway.stop()

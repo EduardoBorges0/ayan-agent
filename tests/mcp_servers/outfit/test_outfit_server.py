@@ -28,6 +28,7 @@ async def test_tool_returns_the_formatted_text(mock_service):
 
     assert not result.is_error
     assert result.content[0].text == "[camiseta] branca\n\nNome: Camiseta\nSite: Loja\nLink: https://loja.example/c"
+    assert result.structured_content["pieces"][0]["matches"][0]["title"] == "Camiseta"
     mock_service.search_pieces.assert_awaited_once_with("C:\\fotos\\look.jpg", 5, None)
 
 

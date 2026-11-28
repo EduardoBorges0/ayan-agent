@@ -19,7 +19,7 @@ class _UpdatePersonalityArgs(BaseModel):
 async def _update_personality(arguments: str, _context: ToolContext) -> ToolOutcome:
     result = await PersonalityService.update_personality(_UpdatePersonalityArgs.model_validate_json(arguments).content)
     if not result["success"]:
-        return ToolOutcome(f"Erro: {_PERSONALITY_ERRORS[result['error']]}.")
+        return ToolOutcome(f"Erro: {_PERSONALITY_ERRORS[result['error']]}.", status="error")
     return ToolOutcome(
         "Personalidade atualizada. Passa a usá-la já nesta resposta.",
         "Atualizei a minha personalidade (vê-a com /personalidade).",

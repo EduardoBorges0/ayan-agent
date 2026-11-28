@@ -1,9 +1,10 @@
+from collections.abc import Callable
 from pathlib import Path
 
 from pydantic import ValidationError
 
 from data.gateway.openai_gateway import LLMAuthenticationError, LLMUnavailableError, OpenAIGateway
-from data.model.agent_model import AgentReply, AgentTool, ToolCall, ToolContext, ToolResult, ToolRound
+from data.model.agent_model import AgentReply, AgentTool, ToolCall, ToolContext, ToolOutcome, ToolResult, ToolRound
 from data.model.chat_model import ChatMessage
 from data.model.memory_model import Memory
 from service.agent.computer_tools import COMPUTER_TOOLS
@@ -103,21 +104,21 @@ async def _current_personality(events: list[str]) -> str:
 
 async def _run_tool(
     call: ToolCall, context: ToolContext, tools_by_name: dict[str, AgentTool]
-) -> tuple[ToolResult, str | None, str | None]:
+) -> ToolOutcome:
     tool = tools_by_name.get(call.name)
     if tool is None:
-        return ToolResult(call.id, "Erro: ferramenta desconhecida."), None, None
+        return ToolOutcome("Erro: ferramenta desconhecida.", status="error")
     try:
-        outcome = await tool.run(call.arguments, context)
+        return await tool.run(call.arguments, context)
     except ValidationError:
-        return ToolResult(call.id, "Erro: argumentos inválidos."), None, None
-    return ToolResult(call.id, outcome.output), outcome.event, outcome.display
+        return ToolOutcome("Erro: argumentos inválidos.", status="error")
 
 
 class AgentService:
     @staticmethod
     async def reply(
-        messages: list[ChatMessage], context: ToolContext, conversation_summary: str | None = None
+        messages: list[ChatMessage], context: ToolContext, conversation_summary: str | None = None,
+        progress: Callable | None = None,
     ) -> dict:
         if messages[-1].role != "user":
             return {"success": False, "error": "last_message_not_from_user"}
@@ -152,12 +153,20 @@ class AgentService:
 
             results = []
             for call in turn.tool_calls:
-                result, event, display = await _run_tool(call, context, tools_by_name)
-                results.append(result)
-                if event:
-                    events.append(event)
-                if display:
-                    displays.append(display)
+                server, separator, name = call.name.partition("__")
+                tool = {"id": call.id, "name": name if separator else server, "server": server if separator else "Ayan"}
+                if progress:
+                    progress("tool_started", **tool)
+                outcome = await _run_tool(call, context, tools_by_name)
+                results.append(ToolResult(call.id, outcome.output))
+                if progress:
+                    progress("tool_finished", **tool, status=outcome.status)
+                if outcome.event:
+                    events.append(outcome.event)
+                if outcome.display:
+                    displays.append(outcome.display)
+                    if progress:
+                        progress("display_block", text=outcome.display, **(outcome.display_data or {"kind": "text"}))
             tool_rounds.append(ToolRound(calls=turn.tool_calls, results=results))
             if any(call.name == UPDATE_PERSONALITY_TOOL_NAME for call in turn.tool_calls):
                 # A resposta seguinte já deve sair com a personalidade acabada de guardar.

@@ -16,6 +16,7 @@ HTTP_RETRY_BACKOFF_SECONDS = 0.5
 USER_AGENT = "ayan-outfit-mcp/1.0"
 
 # Foto original: tamanho máximo do ficheiro e lado maior enviado ao modelo de visão.
+# Limite local de leitura de fotos. O desktop valida seu próprio limite de upload.
 MAX_PHOTO_BYTES = 20 * 1024 * 1024
 DETECTION_MAX_SIDE = 1536
 DETECTION_MAX_OUTPUT_TOKENS = 4000

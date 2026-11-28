@@ -5,6 +5,10 @@ from pydantic import BaseModel, Field
 from data.model.agent_model import AgentTool
 
 
+class McpConfigError(Exception):
+    pass
+
+
 class McpServerConfig(BaseModel):
     name: str = Field(pattern=r"^[a-zA-Z0-9_-]{1,30}$")
     command: str = Field(min_length=1)
@@ -27,6 +31,7 @@ class McpToolInfo:
 class McpCallResult:
     text: str
     is_error: bool
+    structured: dict | None = None
 
 
 @dataclass(frozen=True)

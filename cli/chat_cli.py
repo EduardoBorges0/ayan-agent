@@ -7,22 +7,14 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from config import mcp_settings, user_settings
-from config.connections.openai_connection import OpenAIConnect
 from data.model.agent_model import ToolContext
-from data.model.chat_model import MAX_HISTORY_MESSAGES, ChatMessage
-from data.model.mcp_model import McpServerConfig
+from data.model.mcp_model import McpConfigError, McpServerConfig
 from load_env import MCP_CONFIG_PATH, PERSONALITY_PATH
-from mcp_servers.lastfm_mcp.service.credentials_service import CredentialsService as LastFmCredentialsService
-from mcp_servers.outfit_mcp.service.credentials_service import CredentialsService as OutfitCredentialsService
-from mcp_servers.tmdb_mcp.service.credentials_service import CredentialsService as TmdbCredentialsService
-from service.agent.agent_service import AgentService
+from service import mcp_catalog_service
+from service.agent.agent_session_service import AgentSessionService
 from service.agent.computer_tools import initial_approved_folders
-from service.agent.mcp_tools import McpToolsService
 from service.chat_service import ChatService
-from service.conversation_summary_service import ConversationSummaryService
-from service.memory_service import MemoryService
-from service.personality_service import PersonalityService
+from service.credentials_service import CredentialsService
 from utils.logging_config import configure_logging
 
 EXIT_COMMANDS = {"/sair", "/exit"}
@@ -63,10 +55,10 @@ def confirm_action(
 
 
 def run_chat(
-    read_line: Callable[[str], str], write: Callable[[str], None], run: Runner, context: ToolContext
+    read_line: Callable[[str], str], write: Callable[[str], None], run: Runner,
+    context: ToolContext | AgentSessionService,
 ) -> None:
-    history: list[ChatMessage] = []
-    conversation_summary: str | None = None
+    session = context if isinstance(context, AgentSessionService) else AgentSessionService(context)
     write(WELCOME_TEXT)
     while True:
         try:
@@ -78,8 +70,7 @@ def run_chat(
         if text.lower() in EXIT_COMMANDS:
             return
         if text.lower() == CLEAR_COMMAND:
-            history.clear()
-            conversation_summary = None
+            session.new_conversation()
             write("Conversa limpa.")
             continue
         if text.lower() == MEMORY_COMMAND:
@@ -92,25 +83,14 @@ def run_chat(
             _show_personality(write, run)
             continue
         if text.lower() == MCP_COMMAND:
-            _show_mcp_tools(write, context)
+            _show_mcp_tools(write, session)
             continue
 
-        try:
-            history.append(ChatMessage(role="user", content=text))
-        except ValidationError:
+        result = run(session.send_message(text))
+        if result.get("error") == "invalid_message":
             write("Mensagem demasiado longa. Divide-a em partes mais pequenas.")
             continue
-
-        compacted = run(ConversationSummaryService.compact(history, conversation_summary))
-        if compacted["success"]:
-            history = compacted["data"].messages
-            conversation_summary = compacted["data"].summary
-
-        result = run(
-            AgentService.reply(history[-MAX_HISTORY_MESSAGES:], context, conversation_summary=conversation_summary)
-        )
         if not result["success"]:
-            history.pop()
             write(_error_text(result))
             continue
 
@@ -120,17 +100,13 @@ def run_chat(
         for display in displays:
             write(f"\n{display}")
         reply = result["data"].reply.strip()
-        # O que o terminal mostrou entra também no histórico, para o Ayan poder responder a perguntas sobre isso.
-        # O limite de tamanho do ChatMessage protege o input do utilizador, não a resposta do modelo.
-        remembered = "\n\n".join(part for part in (*displays, reply) if part)
-        history.append(ChatMessage.model_construct(role="assistant", content=remembered))
         if reply:
             write(f"\nAyan: {reply}")
 
 
 def _show_memories(write: Callable[[str], None], run: Runner) -> None:
-    summary = run(MemoryService.get_summary())["data"]
-    memories = run(MemoryService.list_memories())["data"]
+    data = run(AgentSessionService.list_memories())["data"]
+    summary, memories = data["summary"], data["memories"]
     if not summary and not memories:
         write("Ainda não guardei nada sobre ti.")
         return
@@ -150,7 +126,7 @@ def _forget_memory(text: str, write: Callable[[str], None], run: Runner) -> None
     if len(parts) != 2 or not parts[1].isdigit():
         write("Usa: /esquecer N (o número aparece em /memoria).")
         return
-    result = run(MemoryService.forget(int(parts[1])))
+    result = run(AgentSessionService.forget_memory(int(parts[1])))
     if result["success"]:
         write(f"Esqueci: {result['data'].content}")
     else:
@@ -158,7 +134,7 @@ def _forget_memory(text: str, write: Callable[[str], None], run: Runner) -> None
 
 
 def _show_personality(write: Callable[[str], None], run: Runner) -> None:
-    result = run(PersonalityService.get_personality())
+    result = run(AgentSessionService.get_personality())
     if not result["success"]:
         write(f"Não consegui ler {PERSONALITY_PATH}. Confirma que o ficheiro existe e está guardado em UTF-8.")
         return
@@ -169,14 +145,15 @@ def _show_personality(write: Callable[[str], None], run: Runner) -> None:
     write("A mudança vale logo na mensagem seguinte.")
 
 
-def _show_mcp_tools(write: Callable[[str], None], context: ToolContext) -> None:
-    if not context.session_tools:
+def _show_mcp_tools(write: Callable[[str], None], session: AgentSessionService) -> None:
+    tools = session.list_tools()
+    if not tools:
         write(f"Não há ferramentas MCP ligadas. Adiciona servidores com 'ayan mcp add' ({MCP_CONFIG_PATH}).")
         return
     write("Ferramentas MCP ligadas:")
-    for tool in context.session_tools:
-        status = "aprovada nesta sessão" if tool.definition.name in context.approved_tools else "pede aprovação"
-        write(f"  {tool.definition.name} ({status})")
+    for tool in tools:
+        status = "aprovada nesta sessão" if tool["approved"] else "pede aprovação"
+        write(f"  {tool['name']} ({status})")
 
 
 def _prompt_api_key(has_current: bool) -> str | None:
@@ -220,28 +197,28 @@ def choose_model(
 
 
 def configure(run: Runner) -> None:
-    current_key = user_settings.get_api_key()
+    has_current = CredentialsService.openai_key_configured()
     while True:
-        new_key = _prompt_api_key(has_current=current_key is not None)
-        OpenAIConnect.configure(new_key or current_key)
-        result = run(ChatService.available_models())
-        if result["success"] or result["error"] != "llm_auth_failed":
+        new_key = _prompt_api_key(has_current=has_current)
+        result = run(CredentialsService.openai_models(new_key))
+        if result["success"] or result["error"] not in {"llm_auth_failed", "setup_required"}:
             break
-        print("A OpenAI rejeitou esta chave. Confirma-a e tenta novamente.")
-        current_key = None
+        if result["error"] == "llm_auth_failed":
+            print("A OpenAI rejeitou esta chave. Confirma-a e tenta novamente.")
+        has_current = False
 
     if new_key:
-        user_settings.save_api_key(new_key)
+        CredentialsService.save_openai_key(new_key)
 
-    current_model = user_settings.get_model()
+    current_model = CredentialsService.get_model()
     if result["success"] and result["data"]:
         model = choose_model(result["data"], current_model)
     else:
         print(_error_text(result) if not result["success"] else "A conta não tem modelos de chat disponíveis.")
         model = _prompt_model_name(current_model)
-    user_settings.save_model(model)
+    CredentialsService.save_model(model)
     print(f"Configuração guardada: modelo {model}. A chave fica no Gestor de Credenciais do Windows.")
-    if user_settings.api_key_comes_from_env():
+    if CredentialsService.openai_key_comes_from_env():
         print("Atenção: a variável OPENAI_API_KEY está definida e tem prioridade sobre a chave guardada.")
     configure_tmdb(run)
     configure_lastfm(run)
@@ -253,7 +230,7 @@ def configure_tmdb(
     read_secret: Callable[[str], str] = getpass.getpass,
     write: Callable[[str], None] = print,
 ) -> None:
-    hint = "Enter para manter a atual" if user_settings.get_tmdb_api_key() else "Enter para saltar"
+    hint = "Enter para manter a atual" if CredentialsService.optional_key_configured("tmdb") else "Enter para saltar"
     write(
         "\nTMDB (opcional): permite ao agente pesquisar filmes e séries. "
         "A chave está em https://www.themoviedb.org/settings/api"
@@ -262,9 +239,9 @@ def configure_tmdb(
         api_key = read_secret(f"Chave API do TMDB ({hint}): ").strip()
         if not api_key:
             return
-        result = run(TmdbCredentialsService.validate_key(api_key))
+        result = run(CredentialsService.validate_key("tmdb", api_key))
         if result["success"]:
-            user_settings.save_tmdb_api_key(result["data"])
+            CredentialsService.save_optional_key("tmdb", result["data"])
             write("Chave do TMDB validada e guardada no Gestor de Credenciais do Windows.")
             return
         if result["error"] != "invalid_key":
@@ -279,7 +256,7 @@ def configure_lastfm(
     read_secret: Callable[[str], str] = getpass.getpass,
     write: Callable[[str], None] = print,
 ) -> None:
-    hint = "Enter para manter a atual" if user_settings.get_lastfm_api_key() else "Enter para saltar"
+    hint = "Enter para manter a atual" if CredentialsService.optional_key_configured("lastfm") else "Enter para saltar"
     write(
         "\nLast.fm (opcional): permite ao agente consultar informação sobre artistas e álbuns. "
         "A chave está em https://www.last.fm/api/account/create"
@@ -288,9 +265,9 @@ def configure_lastfm(
         api_key = read_secret(f"Chave API do Last.fm ({hint}): ").strip()
         if not api_key:
             return
-        result = run(LastFmCredentialsService.validate_key(api_key))
+        result = run(CredentialsService.validate_key("lastfm", api_key))
         if result["success"]:
-            user_settings.save_lastfm_api_key(result["data"])
+            CredentialsService.save_optional_key("lastfm", result["data"])
             write("Chave do Last.fm validada e guardada no Gestor de Credenciais do Windows.")
             return
         if result["error"] != "invalid_key":
@@ -305,7 +282,7 @@ def configure_serpapi(
     read_secret: Callable[[str], str] = getpass.getpass,
     write: Callable[[str], None] = print,
 ) -> None:
-    hint = "Enter para manter a atual" if user_settings.get_serpapi_api_key() else "Enter para saltar"
+    hint = "Enter para manter a atual" if CredentialsService.optional_key_configured("serpapi") else "Enter para saltar"
     write(
         "\nSerpApi (opcional): permite ao agente analisar uma foto, separar as peças de roupa e pesquisar "
         "cada uma no Google Lens. A chave está em https://serpapi.com/manage-api-key"
@@ -314,9 +291,9 @@ def configure_serpapi(
         api_key = read_secret(f"Chave API da SerpApi ({hint}): ").strip()
         if not api_key:
             return
-        result = run(OutfitCredentialsService.validate_key(api_key))
+        result = run(CredentialsService.validate_key("serpapi", api_key))
         if result["success"]:
-            user_settings.save_serpapi_api_key(result["data"])
+            CredentialsService.save_optional_key("serpapi", result["data"])
             write("Chave da SerpApi validada e guardada no Gestor de Credenciais do Windows.")
             return
         if result["error"] != "invalid_key":
@@ -327,17 +304,17 @@ def configure_serpapi(
 
 
 def logout() -> None:
-    if user_settings.delete_api_key():
+    if CredentialsService.delete_openai_key():
         print("Chave API apagada deste computador.")
     else:
         print("Não havia nenhuma chave API guardada.")
 
 
 def _start_chat(run: Runner) -> None:
-    if not user_settings.get_api_key() or not user_settings.get_model():
+    if not CredentialsService.openai_key_configured() or not CredentialsService.get_model():
         print("Primeira utilização: configura a tua chave da OpenAI.")
         configure(run)
-    OpenAIConnect.configure(user_settings.get_api_key(), user_settings.get_model())
+    run(ChatService.configure_from_settings())
     workspace = Path.cwd()
     approved_folders = initial_approved_folders(workspace)
     if not approved_folders:
@@ -346,24 +323,25 @@ def _start_chat(run: Runner) -> None:
             "qualquer pasta. Para trabalhar sem tantas perguntas, abre o ayan na pasta do teu projeto."
         )
 
-    connection = run(McpToolsService.connect())["data"]
-    for warning in connection.warnings:
-        print(f"Aviso: {warning}")
-    if connection.servers:
-        listed = ", ".join(f"{name} ({count} ferramentas)" for name, count in connection.servers.items())
-        print(f"Servidores MCP ligados: {listed}")
-
-    context = ToolContext(workspace, confirm_action, approved_folders, session_tools=tuple(connection.tools))
     try:
-        run_chat(input, print, run, context)
+        session, connection = run(AgentSessionService.connect(workspace, confirm_action))
+        for warning in connection.warnings:
+            print(f"Aviso: {warning}")
+        if connection.servers:
+            listed = ", ".join(f"{name} ({count} ferramentas)" for name, count in connection.servers.items())
+            print(f"Servidores MCP ligados: {listed}")
+        run_chat(input, print, run, session)
     finally:
-        run(McpToolsService.disconnect())
+        try:
+            run(AgentSessionService.disconnect())
+        finally:
+            run(ChatService.close())
 
 
 def _manage_mcp(args: argparse.Namespace) -> int:
     try:
         if args.mcp_command == "list":
-            servers, warnings = mcp_settings.load_server_configs()
+            servers, warnings = mcp_catalog_service.load_server_configs()
             for warning in warnings:
                 print(f"Aviso: {warning}")
             if not servers:
@@ -379,14 +357,14 @@ def _manage_mcp(args: argparse.Namespace) -> int:
             except ValidationError:
                 print("Nome inválido: usa só letras, números, '-' e '_' (máximo 30 caracteres).")
                 return 1
-            mcp_settings.add_server(server)
+            mcp_catalog_service.add_server(server)
             print(f"Servidor MCP '{server.name}' guardado em {MCP_CONFIG_PATH}. Fica disponível no próximo 'ayan'.")
         elif args.mcp_command == "remove":
-            if mcp_settings.remove_server(args.name):
+            if mcp_catalog_service.remove_server(args.name):
                 print(f"Servidor MCP '{args.name}' removido.")
             else:
                 print(f"Não existe nenhum servidor MCP chamado '{args.name}'.")
-    except mcp_settings.McpConfigError as exc:
+    except McpConfigError as exc:
         print(f"Erro: {exc}")
         return 1
     return 0
@@ -398,6 +376,7 @@ def _build_parser() -> argparse.ArgumentParser:
         description="Chat com a OpenAI no terminal, usando a tua própria chave API.",
     )
     commands = parser.add_subparsers(dest="command")
+    parser.add_argument("--ui", action="store_true", help="abrir a interface desktop do Ayan")
     commands.add_parser("chat", help="iniciar uma conversa (comando por defeito)")
     commands.add_parser("config", help="definir a chave API e o modelo")
     commands.add_parser("logout", help="apagar a chave API guardada neste computador")
@@ -420,9 +399,16 @@ def _build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = _build_parser().parse_args(argv)
+    parser = _build_parser()
+    args = parser.parse_args(argv)
+    if args.ui and args.command is not None:
+        parser.error("--ui deve ser usado sem subcomandos")
 
     configure_logging("ERROR")
+    if args.ui:
+        from desktop.app import launch
+
+        return launch()
     try:
         if args.command == "logout":
             logout()

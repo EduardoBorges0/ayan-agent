@@ -34,15 +34,15 @@ def test_choose_model_ignores_enter_when_current_model_is_not_in_list():
     assert model == "o3"
 
 
+@patch("cli.chat_cli.configure_serpapi")
 @patch("cli.chat_cli.configure_lastfm")
 @patch("cli.chat_cli.configure_tmdb")
-@patch("cli.chat_cli.OpenAIConnect")
 @patch("cli.chat_cli.choose_model", return_value="gpt-4o-mini")
-@patch("cli.chat_cli.ChatService")
+@patch("service.credentials_service.ChatService")
 @patch("cli.chat_cli._prompt_api_key", side_effect=["chave-rejeitada", "chave-valida"])
-@patch("cli.chat_cli.user_settings")
+@patch("service.credentials_service.settings_gateway")
 def test_configure_never_saves_a_rejected_key(
-    mock_settings, _prompt, mock_service, _choose, _connect, _tmdb, _lastfm
+    mock_settings, _prompt, mock_service, _choose, _tmdb, _lastfm, _serpapi
 ):
     mock_settings.get_api_key.return_value = None
     mock_settings.get_model.return_value = None
@@ -54,5 +54,8 @@ def test_configure_never_saves_a_rejected_key(
 
     configure(asyncio.run)
 
+    assert [call.args for call in mock_service.available_models.await_args_list] == [
+        ("chave-rejeitada",), ("chave-valida",),
+    ]
     mock_settings.save_api_key.assert_called_once_with("chave-valida")
     mock_settings.save_model.assert_called_once_with("gpt-4o-mini")

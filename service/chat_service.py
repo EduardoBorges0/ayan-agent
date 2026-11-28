@@ -1,5 +1,6 @@
 import re
 
+from data.gateway import settings_gateway
 from data.gateway.openai_gateway import LLMAuthenticationError, LLMUnavailableError, OpenAIGateway
 from data.model.chat_model import ChatMessage, ChatResponse
 
@@ -22,6 +23,15 @@ def _is_chat_model(model_id: str) -> bool:
 
 class ChatService:
     @staticmethod
+    async def configure_from_settings() -> None:
+        await OpenAIGateway.close()
+        OpenAIGateway.configure(settings_gateway.get_api_key(), settings_gateway.get_model())
+
+    @staticmethod
+    async def close() -> None:
+        await OpenAIGateway.close()
+
+    @staticmethod
     async def reply(messages: list[ChatMessage]) -> dict:
         if messages[-1].role != "user":
             return {"success": False, "error": "last_message_not_from_user"}
@@ -39,9 +49,9 @@ class ChatService:
         return {"success": True, "data": ChatResponse(reply=turn.text)}
 
     @staticmethod
-    async def available_models() -> dict:
+    async def available_models(api_key: str | None = None) -> dict:
         try:
-            model_ids = await OpenAIGateway.list_model_ids()
+            model_ids = await (OpenAIGateway.list_model_ids() if api_key is None else OpenAIGateway.list_model_ids(api_key))
         except LLMAuthenticationError:
             return {"success": False, "error": "llm_auth_failed"}
         except LLMUnavailableError as exc:

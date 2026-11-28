@@ -35,7 +35,7 @@ def test_confirm_action_shows_action_and_accepts_only_explicit_yes():
     assert "Get-Date" in output[0]
 
 
-@patch("cli.chat_cli.AgentService")
+@patch("service.agent.agent_session_service.AgentService")
 def test_tool_context_is_passed_to_agent(mock_service):
     mock_service.reply = AsyncMock(return_value=_ok("Olá!"))
 
@@ -44,7 +44,7 @@ def test_tool_context_is_passed_to_agent(mock_service):
     assert mock_service.reply.call_args.args[1] is CONTEXT
 
 
-@patch("cli.chat_cli.AgentService")
+@patch("service.agent.agent_session_service.AgentService")
 def test_second_message_is_sent_with_previous_turns_as_history(mock_service):
     mock_service.reply = AsyncMock(side_effect=[_ok("Olá!"), _ok("Das 9h às 18h.")])
     output: list[str] = []
@@ -60,7 +60,7 @@ def test_second_message_is_sent_with_previous_turns_as_history(mock_service):
     assert "\nAyan: Das 9h às 18h." in output
 
 
-@patch("cli.chat_cli.AgentService")
+@patch("service.agent.agent_session_service.AgentService")
 def test_rejected_api_key_shows_config_hint_and_drops_failed_message(mock_service):
     mock_service.reply = AsyncMock(
         side_effect=[{"success": False, "error": "llm_auth_failed"}, _ok("Olá!")]
@@ -74,7 +74,7 @@ def test_rejected_api_key_shows_config_hint_and_drops_failed_message(mock_servic
     assert [m.content for m in sent] == ["Segunda"]
 
 
-@patch("cli.chat_cli.AgentService")
+@patch("service.agent.agent_session_service.AgentService")
 def test_openai_failure_shows_reason_given_by_openai(mock_service):
     mock_service.reply = AsyncMock(return_value={
         "success": False, "error": "llm_unavailable", "detail": "HTTP 429: You exceeded your current quota.",
@@ -86,7 +86,7 @@ def test_openai_failure_shows_reason_given_by_openai(mock_service):
     assert any("HTTP 429: You exceeded your current quota." in line for line in output)
 
 
-@patch("cli.chat_cli.AgentService")
+@patch("service.agent.agent_session_service.AgentService")
 def test_clear_command_starts_a_new_conversation(mock_service):
     mock_service.reply = AsyncMock(side_effect=[_ok("Olá!"), _ok("Nova conversa.")])
 
@@ -96,7 +96,7 @@ def test_clear_command_starts_a_new_conversation(mock_service):
     assert [m.content for m in sent] == ["Outra coisa"]
 
 
-@patch("cli.chat_cli.AgentService")
+@patch("service.agent.agent_session_service.AgentService")
 def test_memory_events_are_shown_before_reply(mock_service):
     mock_service.reply = AsyncMock(return_value={
         "success": True,
@@ -110,8 +110,8 @@ def test_memory_events_are_shown_before_reply(mock_service):
     assert output.index("\nAyan: Combinado.") > event_index
 
 
-@patch("cli.chat_cli.MemoryService")
-@patch("cli.chat_cli.AgentService")
+@patch("service.agent.agent_session_service.MemoryService")
+@patch("service.agent.agent_session_service.AgentService")
 def test_memory_command_lists_memories_without_calling_the_model(mock_agent, mock_memory):
     mock_agent.reply = AsyncMock()
     mock_memory.get_summary = AsyncMock(return_value={"success": True, "data": None})
@@ -126,8 +126,8 @@ def test_memory_command_lists_memories_without_calling_the_model(mock_agent, moc
     mock_agent.reply.assert_not_called()
 
 
-@patch("cli.chat_cli.MemoryService")
-@patch("cli.chat_cli.AgentService")
+@patch("service.agent.agent_session_service.MemoryService")
+@patch("service.agent.agent_session_service.AgentService")
 def test_forget_command_deletes_memory_by_number(mock_agent, mock_memory):
     mock_memory.forget = AsyncMock(return_value={
         "success": True, "data": Memory(id=4, content="Trabalha na Almovi.", created_at="2026-10-26"),
@@ -141,8 +141,8 @@ def test_forget_command_deletes_memory_by_number(mock_agent, mock_memory):
     assert any(line.startswith("Usa: /esquecer N") for line in output)
 
 
-@patch("cli.chat_cli.MemoryService")
-@patch("cli.chat_cli.AgentService")
+@patch("service.agent.agent_session_service.MemoryService")
+@patch("service.agent.agent_session_service.AgentService")
 def test_command_is_recognized_even_with_byte_order_mark_from_piped_input(mock_agent, mock_memory):
     mock_agent.reply = AsyncMock()
     mock_memory.get_summary = AsyncMock(return_value={"success": True, "data": None})
@@ -154,8 +154,8 @@ def test_command_is_recognized_even_with_byte_order_mark_from_piped_input(mock_a
     mock_memory.list_memories.assert_awaited_once()
 
 
-@patch("cli.chat_cli.PersonalityService")
-@patch("cli.chat_cli.AgentService")
+@patch("service.agent.agent_session_service.PersonalityService")
+@patch("service.agent.agent_session_service.AgentService")
 def test_personality_command_shows_current_personality_without_calling_the_model(mock_agent, mock_personality):
     mock_agent.reply = AsyncMock()
     mock_personality.get_personality = AsyncMock(
@@ -170,8 +170,8 @@ def test_personality_command_shows_current_personality_without_calling_the_model
     mock_agent.reply.assert_not_called()
 
 
-@patch("cli.chat_cli.PersonalityService")
-@patch("cli.chat_cli.AgentService")
+@patch("service.agent.agent_session_service.PersonalityService")
+@patch("service.agent.agent_session_service.AgentService")
 def test_personality_command_explains_when_file_cannot_be_read(mock_agent, mock_personality):
     mock_personality.get_personality = AsyncMock(return_value={"success": False, "error": "personality_unreadable"})
     output: list[str] = []
@@ -206,26 +206,25 @@ def test_mcp_add_command_keeps_server_arguments_after_the_command():
     assert args.server_args == ["-m", "tmdb_mcp"]
 
 
-@patch("cli.chat_cli.TmdbCredentialsService")
-@patch("cli.chat_cli.user_settings")
+@patch("cli.chat_cli.CredentialsService.validate_key", new_callable=AsyncMock)
+@patch("service.credentials_service.settings_gateway")
 def test_tmdb_step_is_skipped_with_enter(mock_settings, mock_credentials):
     mock_settings.get_tmdb_api_key.return_value = None
-    mock_credentials.validate_key = AsyncMock()
 
     configure_tmdb(asyncio.run, read_secret=lambda _: "", write=lambda _: None)
 
-    mock_credentials.validate_key.assert_not_called()
+    mock_credentials.assert_not_awaited()
     mock_settings.save_tmdb_api_key.assert_not_called()
 
 
-@patch("cli.chat_cli.TmdbCredentialsService")
-@patch("cli.chat_cli.user_settings")
+@patch("cli.chat_cli.CredentialsService.validate_key", new_callable=AsyncMock)
+@patch("service.credentials_service.settings_gateway")
 def test_tmdb_key_is_saved_only_after_tmdb_accepts_it(mock_settings, mock_credentials):
     mock_settings.get_tmdb_api_key.return_value = None
-    mock_credentials.validate_key = AsyncMock(side_effect=[
+    mock_credentials.side_effect = [
         {"success": False, "error": "invalid_key"},
         {"success": True, "data": "chave-boa"},
-    ])
+    ]
     output: list[str] = []
 
     configure_tmdb(asyncio.run, read_secret=_scripted_input("chave-errada", "chave-boa"), write=output.append)
@@ -234,13 +233,11 @@ def test_tmdb_key_is_saved_only_after_tmdb_accepts_it(mock_settings, mock_creden
     assert any("rejeitou" in line for line in output)
 
 
-@patch("cli.chat_cli.TmdbCredentialsService")
-@patch("cli.chat_cli.user_settings")
+@patch("cli.chat_cli.CredentialsService.validate_key", new_callable=AsyncMock)
+@patch("service.credentials_service.settings_gateway")
 def test_tmdb_step_gives_up_when_tmdb_cannot_be_reached(mock_settings, mock_credentials):
     mock_settings.get_tmdb_api_key.return_value = None
-    mock_credentials.validate_key = AsyncMock(
-        return_value={"success": False, "error": "tmdb_unavailable", "detail": "ConnectError"}
-    )
+    mock_credentials.return_value = {"success": False, "error": "tmdb_unavailable", "detail": "ConnectError"}
     read_secret = MagicMock(return_value="uma-chave")
 
     configure_tmdb(asyncio.run, read_secret=read_secret, write=lambda _: None)
@@ -249,7 +246,7 @@ def test_tmdb_step_gives_up_when_tmdb_cannot_be_reached(mock_settings, mock_cred
     mock_settings.save_tmdb_api_key.assert_not_called()
 
 
-@patch("cli.chat_cli.AgentService")
+@patch("service.agent.agent_session_service.AgentService")
 def test_too_long_message_is_not_sent(mock_service):
     mock_service.reply = AsyncMock()
     output: list[str] = []
@@ -260,26 +257,25 @@ def test_too_long_message_is_not_sent(mock_service):
     assert any("demasiado longa" in line for line in output)
 
 
-@patch("cli.chat_cli.LastFmCredentialsService")
-@patch("cli.chat_cli.user_settings")
+@patch("cli.chat_cli.CredentialsService.validate_key", new_callable=AsyncMock)
+@patch("service.credentials_service.settings_gateway")
 def test_lastfm_step_is_skipped_with_enter(mock_settings, mock_credentials):
     mock_settings.get_lastfm_api_key.return_value = None
-    mock_credentials.validate_key = AsyncMock()
 
     configure_lastfm(asyncio.run, read_secret=lambda _: "", write=lambda _: None)
 
-    mock_credentials.validate_key.assert_not_called()
+    mock_credentials.assert_not_awaited()
     mock_settings.save_lastfm_api_key.assert_not_called()
 
 
-@patch("cli.chat_cli.LastFmCredentialsService")
-@patch("cli.chat_cli.user_settings")
+@patch("cli.chat_cli.CredentialsService.validate_key", new_callable=AsyncMock)
+@patch("service.credentials_service.settings_gateway")
 def test_lastfm_key_is_saved_only_after_lastfm_accepts_it(mock_settings, mock_credentials):
     mock_settings.get_lastfm_api_key.return_value = None
-    mock_credentials.validate_key = AsyncMock(side_effect=[
+    mock_credentials.side_effect = [
         {"success": False, "error": "invalid_key"},
         {"success": True, "data": "chave-boa"},
-    ])
+    ]
     output: list[str] = []
 
     configure_lastfm(asyncio.run, read_secret=_scripted_input("chave-errada", "chave-boa"), write=output.append)
@@ -288,13 +284,11 @@ def test_lastfm_key_is_saved_only_after_lastfm_accepts_it(mock_settings, mock_cr
     assert any("rejeitou" in line for line in output)
 
 
-@patch("cli.chat_cli.LastFmCredentialsService")
-@patch("cli.chat_cli.user_settings")
+@patch("cli.chat_cli.CredentialsService.validate_key", new_callable=AsyncMock)
+@patch("service.credentials_service.settings_gateway")
 def test_lastfm_step_gives_up_when_lastfm_cannot_be_reached(mock_settings, mock_credentials):
     mock_settings.get_lastfm_api_key.return_value = None
-    mock_credentials.validate_key = AsyncMock(
-        return_value={"success": False, "error": "lastfm_unavailable", "detail": "falha de rede (ConnectError)"}
-    )
+    mock_credentials.return_value = {"success": False, "error": "lastfm_unavailable", "detail": "falha de rede (ConnectError)"}
     read_secret = MagicMock(return_value="uma-chave")
 
     configure_lastfm(asyncio.run, read_secret=read_secret, write=lambda _: None)
@@ -303,8 +297,8 @@ def test_lastfm_step_gives_up_when_lastfm_cannot_be_reached(mock_settings, mock_
     mock_settings.save_lastfm_api_key.assert_not_called()
 
 
-@patch("cli.chat_cli.MemoryService")
-@patch("cli.chat_cli.AgentService")
+@patch("service.agent.agent_session_service.MemoryService")
+@patch("service.agent.agent_session_service.AgentService")
 def test_memory_command_shows_summary_before_recent_memories(mock_agent, mock_memory):
     mock_agent.reply = AsyncMock()
     mock_memory.get_summary = AsyncMock(return_value={"success": True, "data": "Trabalha em TI."})
@@ -318,8 +312,8 @@ def test_memory_command_shows_summary_before_recent_memories(mock_agent, mock_me
     assert output.index("    Trabalha em TI.") < output.index("    4) Gosta de tópicos.")
 
 
-@patch("cli.chat_cli.ConversationSummaryService")
-@patch("cli.chat_cli.AgentService")
+@patch("service.agent.agent_session_service.ConversationSummaryService")
+@patch("service.agent.agent_session_service.AgentService")
 def test_compacted_history_and_summary_are_what_the_agent_receives(mock_agent, mock_summary):
     recent = [ChatMessage(role="user", content="Mensagem recente")]
     mock_summary.compact = AsyncMock(return_value={
@@ -333,8 +327,8 @@ def test_compacted_history_and_summary_are_what_the_agent_receives(mock_agent, m
     assert mock_agent.reply.call_args.kwargs["conversation_summary"] == "Falámos de música."
 
 
-@patch("cli.chat_cli.ConversationSummaryService")
-@patch("cli.chat_cli.AgentService")
+@patch("service.agent.agent_session_service.ConversationSummaryService")
+@patch("service.agent.agent_session_service.AgentService")
 def test_failed_summary_does_not_block_the_conversation(mock_agent, mock_summary):
     mock_summary.compact = AsyncMock(return_value={"success": False, "error": "llm_unavailable"})
     mock_agent.reply = AsyncMock(return_value=_ok("Certo."))
@@ -347,8 +341,8 @@ def test_failed_summary_does_not_block_the_conversation(mock_agent, mock_summary
     assert "\nAyan: Certo." in output
 
 
-@patch("cli.chat_cli.ConversationSummaryService")
-@patch("cli.chat_cli.AgentService")
+@patch("service.agent.agent_session_service.ConversationSummaryService")
+@patch("service.agent.agent_session_service.AgentService")
 def test_clear_command_discards_the_conversation_summary(mock_agent, mock_summary):
     mock_summary.compact = AsyncMock(side_effect=lambda history, summary: {
         "success": True, "data": CompactedConversation(summary="Resumo.", messages=history),
@@ -361,26 +355,25 @@ def test_clear_command_discards_the_conversation_summary(mock_agent, mock_summar
     assert mock_summary.compact.call_args_list[1].args[1] is None
 
 
-@patch("cli.chat_cli.OutfitCredentialsService")
-@patch("cli.chat_cli.user_settings")
+@patch("cli.chat_cli.CredentialsService.validate_key", new_callable=AsyncMock)
+@patch("service.credentials_service.settings_gateway")
 def test_serpapi_step_is_skipped_with_enter(mock_settings, mock_credentials):
     mock_settings.get_serpapi_api_key.return_value = None
-    mock_credentials.validate_key = AsyncMock()
 
     configure_serpapi(asyncio.run, read_secret=lambda _: "", write=lambda _: None)
 
-    mock_credentials.validate_key.assert_not_called()
+    mock_credentials.assert_not_awaited()
     mock_settings.save_serpapi_api_key.assert_not_called()
 
 
-@patch("cli.chat_cli.OutfitCredentialsService")
-@patch("cli.chat_cli.user_settings")
+@patch("cli.chat_cli.CredentialsService.validate_key", new_callable=AsyncMock)
+@patch("service.credentials_service.settings_gateway")
 def test_serpapi_key_is_saved_only_after_serpapi_accepts_it(mock_settings, mock_credentials):
     mock_settings.get_serpapi_api_key.return_value = None
-    mock_credentials.validate_key = AsyncMock(side_effect=[
+    mock_credentials.side_effect = [
         {"success": False, "error": "invalid_key"},
         {"success": True, "data": "chave-boa"},
-    ])
+    ]
     output: list[str] = []
 
     configure_serpapi(asyncio.run, read_secret=_scripted_input("chave-errada", "chave-boa"), write=output.append)
@@ -389,13 +382,11 @@ def test_serpapi_key_is_saved_only_after_serpapi_accepts_it(mock_settings, mock_
     assert any("rejeitou" in line for line in output)
 
 
-@patch("cli.chat_cli.OutfitCredentialsService")
-@patch("cli.chat_cli.user_settings")
+@patch("cli.chat_cli.CredentialsService.validate_key", new_callable=AsyncMock)
+@patch("service.credentials_service.settings_gateway")
 def test_serpapi_step_gives_up_when_serpapi_cannot_be_reached(mock_settings, mock_credentials):
     mock_settings.get_serpapi_api_key.return_value = None
-    mock_credentials.validate_key = AsyncMock(
-        return_value={"success": False, "error": "serpapi_unavailable", "detail": "falha de rede (ConnectError)"}
-    )
+    mock_credentials.return_value = {"success": False, "error": "serpapi_unavailable", "detail": "falha de rede (ConnectError)"}
     read_secret = MagicMock(return_value="uma-chave")
 
     configure_serpapi(asyncio.run, read_secret=read_secret, write=lambda _: None)
@@ -404,7 +395,7 @@ def test_serpapi_step_gives_up_when_serpapi_cannot_be_reached(mock_settings, moc
     mock_settings.save_serpapi_api_key.assert_not_called()
 
 
-@patch("cli.chat_cli.AgentService")
+@patch("service.agent.agent_session_service.AgentService")
 def test_tool_displays_are_printed_untouched_before_the_short_reply(mock_service):
     shown = "[camiseta] branca\n\nNome: A\nSite: B\nLink: https://x.example"
     mock_service.reply = AsyncMock(return_value={
@@ -418,7 +409,7 @@ def test_tool_displays_are_printed_untouched_before_the_short_reply(mock_service
     assert output.index("\nAyan: Queres mais?") > output.index(f"\n{shown}")
 
 
-@patch("cli.chat_cli.AgentService")
+@patch("service.agent.agent_session_service.AgentService")
 def test_no_empty_ayan_line_when_the_model_adds_nothing_after_a_display(mock_service):
     mock_service.reply = AsyncMock(return_value={
         "success": True, "data": AgentReply(reply="  ", displays=["resultado"]),
@@ -431,7 +422,7 @@ def test_no_empty_ayan_line_when_the_model_adds_nothing_after_a_display(mock_ser
     assert not any(line.startswith("\nAyan:") for line in output)
 
 
-@patch("cli.chat_cli.AgentService")
+@patch("service.agent.agent_session_service.AgentService")
 def test_what_was_displayed_is_part_of_the_history_for_follow_up_questions(mock_service):
     mock_service.reply = AsyncMock(side_effect=[
         {"success": True, "data": AgentReply(reply="Queres mais?", displays=["Nome: A\nSite: B"])},

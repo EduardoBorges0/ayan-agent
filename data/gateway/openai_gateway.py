@@ -30,7 +30,7 @@ def _describe(exc: openai.OpenAIError) -> str:
 
 
 @contextmanager
-def _translate_openai_errors() -> Iterator[None]:
+def _translate_openai_errors(log_details: bool = True) -> Iterator[None]:
     try:
         yield
     except openai.AuthenticationError as exc:
@@ -38,7 +38,8 @@ def _translate_openai_errors() -> Iterator[None]:
         raise LLMAuthenticationError from exc
     except openai.OpenAIError as exc:
         reason = _describe(exc)
-        logger.warning("Falha ao contactar a OpenAI: %s", reason)
+        if log_details:
+            logger.warning("Falha ao contactar a OpenAI: %s", reason)
         raise LLMUnavailableError(reason) from exc
 
 
@@ -72,6 +73,14 @@ def _to_openai_tool(tool: ToolDefinition) -> dict:
 
 class OpenAIGateway:
     @staticmethod
+    def configure(api_key: str | None, model: str | None) -> None:
+        OpenAIConnect.configure(api_key, model)
+
+    @staticmethod
+    async def close() -> None:
+        await OpenAIConnect.close()
+
+    @staticmethod
     async def generate_turn(
         messages: Sequence[ChatMessage],
         instructions: str,
@@ -104,7 +113,11 @@ class OpenAIGateway:
         )
 
     @staticmethod
-    async def list_model_ids() -> list[str]:
+    async def list_model_ids(api_key: str | None = None) -> list[str]:
+        if api_key is not None:
+            async with OpenAIConnect.create_client(api_key) as candidate:
+                with _translate_openai_errors(log_details=False):
+                    return [model.id async for model in candidate.models.list()]
         client = OpenAIConnect.get_client()
         with _translate_openai_errors():
             return [model.id async for model in client.models.list()]

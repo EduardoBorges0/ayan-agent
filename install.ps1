@@ -1,6 +1,7 @@
 ﻿[CmdletBinding()]
 param(
-    [switch]$SkipPath
+    [switch]$SkipPath,
+    [switch]$Desktop
 )
 
 $ErrorActionPreference = 'Stop'
@@ -62,9 +63,14 @@ function Install-Ayan {
         if ($LASTEXITCODE -ne 0) { throw 'Falha ao criar o .venv.' }
     }
 
+    $requirements = if ($Desktop) { 'requirements-desktop.txt' } else { 'requirements.txt' }
     Write-Host 'A instalar as dependências...'
-    & $venvPython -m pip install --quiet --disable-pip-version-check -r (Join-Path $root 'requirements.txt')
+    & $venvPython -m pip install --quiet --disable-pip-version-check -r (Join-Path $root $requirements)
     if ($LASTEXITCODE -ne 0) { throw 'Falha ao instalar as dependências.' }
+
+    if ($Desktop) {
+        & (Join-Path $root 'build-desktop.ps1')
+    }
 
     if ($SkipPath) {
         Write-Host 'PATH não alterado (-SkipPath).'
@@ -80,7 +86,10 @@ function Install-Ayan {
     }
 
     Write-Host ''
-    Write-Host 'Pronto. Abre um novo PowerShell e escreve: ayan'
+    if ($Desktop) {
+        Write-Host 'Para abrir a janela, dê dois cliques em dist\Ayan.exe.'
+    }
+    Write-Host 'Para usar o terminal, execute ayan em um novo PowerShell ou .\ayan.cmd nesta pasta.'
 }
 
 if ($MyInvocation.InvocationName -ne '.') {

@@ -26,11 +26,10 @@ BUILTIN_TMDB = McpServerConfig(name="tmdb", command="python", args=["-m", "mcp_s
 async def _connect_and_capture(mock_gateway, *infos: McpToolInfo, user=(USER_TMDB,), builtin=()):
     mock_gateway.list_tools = AsyncMock(return_value=list(infos))
     with patch("service.agent.mcp_tools.load_server_configs", return_value=(list(user), [])), \
-         patch("service.agent.mcp_tools.builtin_server_configs", return_value=list(builtin)), \
-         patch("service.agent.mcp_tools.McpConnect") as mock_connect:
-        mock_connect.start = AsyncMock(return_value={})
+         patch("service.agent.mcp_tools.builtin_server_configs", return_value=list(builtin)):
+        mock_gateway.start = AsyncMock(return_value={})
         connection = (await McpToolsService.connect())["data"]
-        return connection, mock_connect.start.call_args.args[0]
+        return connection, mock_gateway.start.call_args.args[0]
 
 
 async def _connect_with(mock_gateway, *infos: McpToolInfo, user=(USER_TMDB,), builtin=()):
@@ -95,8 +94,8 @@ async def test_connect_reports_servers_that_failed_to_start():
     with patch("service.agent.mcp_tools.load_server_configs",
                return_value=([McpServerConfig(name="tmdb", command="nao-existe")], [])), \
          patch("service.agent.mcp_tools.builtin_server_configs", return_value=[]), \
-         patch("service.agent.mcp_tools.McpConnect") as mock_connect:
-        mock_connect.start = AsyncMock(return_value={"tmdb": "FileNotFoundError: nao-existe"})
+         patch("service.agent.mcp_tools.McpGateway") as mock_gateway:
+        mock_gateway.start = AsyncMock(return_value={"tmdb": "FileNotFoundError: nao-existe"})
         connection = (await McpToolsService.connect())["data"]
 
     assert connection.tools == []
