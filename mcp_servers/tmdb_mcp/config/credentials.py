@@ -7,5 +7,5 @@ class MissingTokenError(Exception):
 
 def get_api_key() -> str:
     if not TMDB_API_KEY:
-        raise MissingTokenError("A chave do TMDB não está configurada. Corre: ayan config")
+        raise MissingTokenError("A chave do TMDB não está configurada. Configura-a nas definições do Ayan.")
     return TMDB_API_KEY

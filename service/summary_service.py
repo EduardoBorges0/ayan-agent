@@ -8,7 +8,7 @@ class SummaryService:
         # O limite de tamanho do ChatMessage protege o input do utilizador, não o texto interno a resumir.
         message = ChatMessage.model_construct(role="user", content=text)
         try:
-            turn = await OpenAIGateway.generate_turn([message], instructions)
+            turn = await OpenAIGateway.generate_turn([message], instructions, reasoning=False)
         except LLMAuthenticationError:
             return {"success": False, "error": "llm_auth_failed"}
         except LLMUnavailableError as exc:

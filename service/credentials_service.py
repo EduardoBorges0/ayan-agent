@@ -1,6 +1,7 @@
 from data.gateway import settings_gateway
 from data.gateway.api_key_gateway import ApiKeyGateway, ProviderUnavailableError
 from service.chat_service import ChatService
+from service.ollama_runtime_service import OllamaRuntimeService
 
 
 class CredentialsService:
@@ -15,6 +16,46 @@ class CredentialsService:
     @staticmethod
     def get_model() -> str | None:
         return settings_gateway.get_model()
+
+    @staticmethod
+    def get_provider() -> str:
+        return settings_gateway.get_provider()
+
+    @staticmethod
+    def get_openai_model() -> str | None:
+        return settings_gateway.get_openai_model()
+
+    @staticmethod
+    def get_thinking() -> bool:
+        return settings_gateway.get_thinking()
+
+    @staticmethod
+    def save_thinking(enabled: bool) -> None:
+        settings_gateway.save_thinking(enabled)
+
+    @staticmethod
+    def get_ollama_model() -> str | None:
+        return settings_gateway.get_ollama_model()
+
+    @staticmethod
+    def get_ollama_url() -> str:
+        return settings_gateway.get_ollama_url()
+
+    @staticmethod
+    async def ollama_models(base_url: str) -> dict:
+        running = await OllamaRuntimeService.ensure_running(base_url)
+        if not running["success"]:
+            return running
+        return await ChatService.available_ollama_models(base_url)
+
+    @staticmethod
+    def save_ollama(model: str, base_url: str) -> None:
+        settings_gateway.save_ollama(model, base_url)
+        settings_gateway.save_provider("ollama")
+
+    @staticmethod
+    def use_openai() -> None:
+        settings_gateway.save_provider("openai")
 
     @staticmethod
     async def openai_models(key: str | None = None) -> dict:

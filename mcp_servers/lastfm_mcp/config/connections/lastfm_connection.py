@@ -59,7 +59,7 @@ class LastFmConnect:
         """Chama um método da API. Devolve None se o recurso não existe; levanta
         LastFmApiError (erro da API) ou LastFmUnavailableError (sem resposta utilizável).
 
-        `api_key` só é passado ao validar uma chave ainda não guardada (ayan config);
+        `api_key` só é passado ao validar uma chave ainda não guardada (PUT /api/v1/setup);
         nas chamadas normais usa-se a chave recebida do ambiente.
 
         As mensagens de erro nunca incluem o URL do pedido, porque este leva a chave API.

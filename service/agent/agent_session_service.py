@@ -5,10 +5,12 @@ from pydantic import ValidationError
 
 from data.model.agent_model import Approval, ToolContext
 from data.model.chat_model import MAX_HISTORY_MESSAGES, ChatMessage
+from data.model.conversation_model import StoredConversation
 from data.model.mcp_model import McpConnection
 from service.agent.agent_service import AgentService
 from service.agent.computer_tools import initial_approved_folders
 from service.agent.mcp_tools import McpToolsService
+from service.conversation_service import ConversationService
 from service.conversation_summary_service import ConversationSummaryService
 from service.memory_service import MemoryService
 from service.personality_service import PersonalityService
@@ -19,6 +21,8 @@ class AgentSessionService:
         self.context = context
         self._history: list[ChatMessage] = []
         self._summary: str | None = None
+        # Conversa guardada a que este histórico pertence (None até à primeira mensagem ser guardada).
+        self.conversation_id: int | None = None
 
     @staticmethod
     async def connect(workspace: Path, confirm: Approval) -> tuple["AgentSessionService", McpConnection]:
@@ -35,8 +39,26 @@ class AgentSessionService:
     def new_conversation(self) -> None:
         self._history.clear()
         self._summary = None
+        self.conversation_id = None
 
-    async def send_message(self, text: str, progress: Callable | None = None, photos: tuple[Path, ...] = ()) -> dict:
+    def load(self, conversation: StoredConversation) -> None:
+        """Retoma uma conversa guardada: o modelo volta a ver o histórico e o resumo."""
+        self._history = [
+            ChatMessage.model_construct(role=message.role, content=message.content)
+            for message in conversation.messages
+        ]
+        self._summary = conversation.summary
+        self.conversation_id = conversation.id
+
+    async def send_message(
+        self,
+        text: str,
+        progress: Callable | None = None,
+        photos: tuple[Path, ...] = (),
+        shown: tuple[str, list[str]] | None = None,
+    ) -> dict:
+        """Envia uma mensagem ao agente e guarda o turno. `shown` é o que o utilizador escreveu e os
+        nomes das fotos, como a app os mostra (o texto enviado ao modelo pode ser outro)."""
         try:
             message = ChatMessage(role="user", content=text)
         except ValidationError:
@@ -52,13 +74,50 @@ class AgentSessionService:
             history = compacted["data"].messages
             summary = compacted["data"].summary
 
-        options = {"progress": progress} if progress is not None else {}
+        # Junta o que a app vai mostrar desta resposta (raciocínio, cartões) para o guardar com ela.
+        reasoning: list[str] = []
+        reasoning_seconds = 0.0
+        blocks: list[dict] = []
+
+        def track(event: str, **data) -> None:
+            nonlocal reasoning_seconds
+            if event == "reasoning_delta":
+                reasoning.append(data["text"])
+            elif event == "reasoning_finished":
+                reasoning_seconds += data["seconds"]
+            elif event == "display_block":
+                blocks.append(data)
+            if progress is not None:
+                progress(event, **data)
+
+        options = {"progress": track} if progress is not None else {}
         result = await AgentService.reply(history[-MAX_HISTORY_MESSAGES:], self.context, conversation_summary=summary, **options)
-        if result["success"]:
-            reply = result["data"]
-            shown = "\n\n".join(part for part in (*reply.displays, reply.reply.strip()) if part)
-            self._history = [*history, ChatMessage.model_construct(role="assistant", content=shown)]
-            self._summary = summary
+        if not result["success"]:
+            return result
+
+        reply = result["data"]
+        content = "\n\n".join(part for part in (*reply.displays, reply.reply.strip()) if part)
+        self._history = [*history, ChatMessage.model_construct(role="assistant", content=content)]
+        self._summary = summary
+
+        user_text, attachments = shown if shown is not None else (text, [])
+        saved = await ConversationService.record_turn(
+            self.conversation_id,
+            (message.content, {"text": user_text, "attachments": attachments}),
+            (
+                content,
+                {
+                    "text": reply.reply.strip(),
+                    "reasoning": "".join(reasoning).strip() or None,
+                    "reasoning_seconds": round(reasoning_seconds, 1) or None,
+                    "blocks": blocks,
+                },
+            ),
+            summary,
+        )
+        if saved["success"]:
+            self.conversation_id = saved["data"]["id"]
+            result["conversation"] = saved["data"]
         return result
 
     @staticmethod

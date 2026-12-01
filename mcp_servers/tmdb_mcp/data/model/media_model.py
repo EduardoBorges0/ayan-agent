@@ -10,6 +10,9 @@ class Page(BaseModel, Generic[T]):
     total_pages: int
     total_results: int
     results: list[T]
+    # Quando não há resultados, diz ao modelo o que fazer a seguir: os modelos pequenos inventavam
+    # erros e IDs ao receber uma lista vazia sem explicação.
+    hint: str | None = None
 
 
 class CastMember(BaseModel):

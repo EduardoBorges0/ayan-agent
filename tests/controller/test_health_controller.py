@@ -27,6 +27,6 @@ def test_unexpected_error_returns_generic_500_without_internal_details(mock_serv
     response = client.get("/api/v1/health")
 
     assert response.status_code == 500
-    assert response.json() == {"detail": "Erro interno do servidor."}
+    assert response.json() == {"error": {"code": "unexpected_error", "message": "Erro interno do servidor."}}
     assert "secreta" not in response.text
     assert response.headers.get("X-Request-ID")

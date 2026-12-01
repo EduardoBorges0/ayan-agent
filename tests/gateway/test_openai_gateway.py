@@ -44,6 +44,7 @@ def _status_error(error_class, status: int, body: dict | None = None):
 async def test_generate_turn_sends_instructions_and_history_and_returns_text(mock_connect):
     client = _client(return_value=_completion(content="Combinado."))
     mock_connect.get_client.return_value = client
+    mock_connect.is_local.return_value = False
 
     turn = await OpenAIGateway.generate_turn(MESSAGES, "instruções de teste")
 
@@ -129,6 +130,24 @@ async def test_generate_turn_error_reason_carries_status_and_openai_message(mock
 
 @pytest.mark.asyncio
 @patch("data.gateway.openai_gateway.OpenAIConnect")
+async def test_generate_turn_on_ollama_uses_max_tokens_and_omits_store(mock_connect):
+    client = _client(return_value=_completion(content="Olá do modelo local."))
+    mock_connect.get_client.return_value = client
+    mock_connect.is_local.return_value = True
+    mock_connect.thinking.return_value = False
+
+    turn = await OpenAIGateway.generate_turn(MESSAGES, "instruções")
+
+    assert turn.text == "Olá do modelo local."
+    kwargs = client.chat.completions.create.call_args.kwargs
+    assert "max_tokens" in kwargs
+    assert "max_completion_tokens" not in kwargs
+    assert "store" not in kwargs
+    assert kwargs["reasoning_effort"] == "none"
+
+
+@pytest.mark.asyncio
+@patch("data.gateway.openai_gateway.OpenAIConnect")
 async def test_generate_turn_raises_authentication_error_when_key_is_rejected(mock_connect):
     mock_connect.get_client.return_value = _client(side_effect=_status_error(openai.AuthenticationError, 401))
 
@@ -163,3 +182,82 @@ async def test_list_model_ids_raises_authentication_error_when_key_is_rejected(m
 
     with pytest.raises(LLMAuthenticationError):
         await OpenAIGateway.list_model_ids()
+
+
+def _chunk(content=None, reasoning=None, tool_calls=None):
+    delta = MagicMock(content=content, tool_calls=tool_calls, model_extra={"reasoning": reasoning} if reasoning else {})
+    delta.reasoning = reasoning
+    return MagicMock(choices=[MagicMock(delta=delta)])
+
+
+def _tool_part(index, call_id=None, name=None, arguments=None):
+    part = MagicMock(index=index, id=call_id)
+    part.function.name = name
+    part.function.arguments = arguments
+    return part
+
+
+class _Stream:
+    def __init__(self, chunks):
+        self._chunks = chunks
+
+    def __aiter__(self):
+        return self._iterate()
+
+    async def _iterate(self):
+        for chunk in self._chunks:
+            yield chunk
+
+
+@pytest.mark.asyncio
+@patch("data.gateway.openai_gateway.OpenAIConnect")
+async def test_streamed_turn_reports_reasoning_text_and_joins_tool_call_parts(mock_connect):
+    client = _client(return_value=_Stream([
+        _chunk(reasoning="Quer um filme. "),
+        _chunk(reasoning="Vou procurar."),
+        _chunk(tool_calls=[_tool_part(0, "call_1", "search_movie", '{"title": ')]),
+        _chunk(tool_calls=[_tool_part(0, None, None, '"Interestelar"}')]),
+        _chunk(content="Vou ver."),
+    ]))
+    mock_connect.get_client.return_value = client
+    mock_connect.is_local.return_value = True
+    mock_connect.thinking.return_value = True
+    seen = []
+
+    turn = await OpenAIGateway.generate_turn(MESSAGES, "instruções", [TOOL], on_stream=lambda *event: seen.append(event))
+
+    assert turn.reasoning == "Quer um filme. Vou procurar."
+    assert turn.text == "Vou ver."
+    assert turn.tool_calls == [ToolCall(id="call_1", name="search_movie", arguments='{"title": "Interestelar"}')]
+    assert seen == [
+        ("reasoning", "Quer um filme. "), ("reasoning", "Vou procurar."), ("tool", "search_movie"), ("text", "Vou ver."),
+    ]
+    kwargs = client.chat.completions.create.call_args.kwargs
+    assert kwargs["stream"] is True
+    assert "reasoning_effort" not in kwargs  # raciocínio ligado
+    assert kwargs["max_tokens"] > 1024
+
+
+@pytest.mark.asyncio
+@patch("data.gateway.openai_gateway.OpenAIConnect")
+async def test_stream_failure_is_reported_like_any_other(mock_connect):
+    request = httpx.Request("POST", "http://localhost:11434/v1/chat/completions")
+    mock_connect.get_client.return_value = _client(side_effect=openai.APIConnectionError(request=request))
+    mock_connect.is_local.return_value = True
+    mock_connect.thinking.return_value = False
+
+    with pytest.raises(LLMUnavailableError):
+        await OpenAIGateway.generate_turn(MESSAGES, "instruções", on_stream=lambda *_: None)
+
+
+@pytest.mark.asyncio
+@patch("data.gateway.openai_gateway.OpenAIConnect")
+async def test_local_requests_keep_the_model_loaded_between_messages(mock_connect):
+    client = _client(return_value=_completion(content="Olá."))
+    mock_connect.get_client.return_value = client
+    mock_connect.is_local.return_value = True
+    mock_connect.thinking.return_value = False
+
+    await OpenAIGateway.generate_turn(MESSAGES, "instruções")
+
+    assert client.chat.completions.create.call_args.kwargs["extra_body"] == {"keep_alive": "30m"}

@@ -113,8 +113,8 @@ async def test_session_tools_are_offered_and_dispatched(mock_gateway, mock_memor
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("call, expected_output", [
-    (ToolCall("c1", "read_file", "isto não é json"), "Erro: argumentos inválidos."),
-    (ToolCall("c1", "forget_memory", '{"memory_id": "dois"}'), "Erro: argumentos inválidos."),
+    (ToolCall("c1", "read_file", "isto não é json"), "Erro: argumentos inválidos. Argumentos esperados: path."),
+    (ToolCall("c1", "forget_memory", '{"memory_id": "dois"}'), "Erro: argumentos inválidos. Argumentos esperados: memory_id."),
     (ToolCall("c1", "delete_everything", "{}"), "Erro: ferramenta desconhecida."),
 ])
 @patch("service.agent.agent_service.MemoryService")
@@ -313,3 +313,71 @@ async def test_an_empty_model_reply_is_fine_when_the_user_already_got_the_result
     result = await AgentService.reply(USER_MESSAGES, context)
 
     assert result["success"] is True and result["data"].displays == ["resultado"]
+
+
+@pytest.mark.asyncio
+@patch("service.agent.agent_service.MemoryService")
+@patch("service.agent.agent_service.OpenAIGateway")
+async def test_live_phases_and_batched_reasoning_follow_what_the_model_is_doing(mock_gateway, mock_memory, monkeypatch):
+    mock_memory.list_memories = _no_memories()
+    mock_memory.get_summary = _summary()
+    clock = {"now": 0.0}
+    monkeypatch.setattr("service.agent.agent_service._now", lambda: clock["now"])
+
+    async def generate(*_args, on_stream=None, **_kwargs):
+        # O raciocínio começa aos 10 s e cada bocado chega 0,1 s depois do anterior.
+        for second, piece in [(10.0, "Ele "), (10.1, "quer "), (10.3, "um "), (10.4, "filme.")]:
+            clock["now"] = second
+            on_stream("reasoning", piece)
+        clock["now"] = 12.5
+        on_stream("text", "Que tal ")
+        on_stream("text", "Interestelar?")
+        return ModelTurn(text="Que tal Interestelar?", reasoning="Ele quer um filme.")
+
+    mock_gateway.generate_turn = generate
+    events = []
+
+    result = await AgentService.reply(USER_MESSAGES, CONTEXT, progress=lambda event, **data: events.append((event, data)))
+
+    assert result["success"] is True
+    assert events == [
+        ("agent_phase", {"phase": "thinking"}),
+        ("agent_phase", {"phase": "reasoning"}),
+        ("reasoning_delta", {"text": "Ele quer um "}),  # 0,3 s depois de começar: sai o lote
+        ("reasoning_delta", {"text": "filme."}),  # o resto sai antes de mudar de fase
+        ("reasoning_finished", {"seconds": 2.5}),  # dos 10 s aos 12,5 s
+        ("agent_phase", {"phase": "writing"}),
+    ]
+
+
+@pytest.mark.asyncio
+@patch("service.agent.agent_service.MemoryService")
+@patch("service.agent.agent_service.OpenAIGateway")
+async def test_reasoning_that_ends_in_a_tool_call_is_timed_before_the_tool_runs(mock_gateway, mock_memory, monkeypatch):
+    mock_memory.list_memories = _no_memories()
+    mock_memory.get_summary = _summary()
+    clock = {"now": 0.0}
+    monkeypatch.setattr("service.agent.agent_service._now", lambda: clock["now"])
+    turns = iter([
+        ModelTurn(text="", tool_calls=[ToolCall(id="c1", name="ferramenta_inexistente", arguments="{}")]),
+        ModelTurn(text="Pronto."),
+    ])
+
+    async def generate(*_args, on_stream=None, **_kwargs):
+        turn = next(turns)
+        if turn.tool_calls:
+            clock["now"] = 1.0
+            on_stream("reasoning", "Preciso de procurar.")
+            clock["now"] = 4.0
+            on_stream("tool", "ferramenta_inexistente")
+            clock["now"] = 60.0  # a ferramenta demora: não conta como raciocínio
+        return turn
+
+    mock_gateway.generate_turn = generate
+    events = []
+
+    await AgentService.reply(USER_MESSAGES, CONTEXT, progress=lambda event, **data: events.append((event, data)))
+
+    assert ("reasoning_finished", {"seconds": 3.0}) in events
+    phases = [data["phase"] for event, data in events if event == "agent_phase"]
+    assert phases == ["thinking", "reasoning", "analyzing"]

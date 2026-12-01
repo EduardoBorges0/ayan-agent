@@ -86,3 +86,32 @@ async def test_reply_returns_empty_reply_when_model_returns_blank_text(mock_gate
     result = await ChatService.reply(USER_MESSAGES)
 
     assert result == {"success": False, "error": "empty_reply"}
+
+
+@pytest.mark.asyncio
+@patch("service.chat_service.settings_gateway")
+@patch("service.chat_service.OpenAIGateway")
+async def test_configure_points_the_client_at_ollama_when_it_is_the_provider(mock_gateway, mock_settings):
+    mock_gateway.close = AsyncMock()
+    mock_settings.get_provider.return_value = "ollama"
+    mock_settings.get_ollama_model.return_value = "llama3.1:8b"
+    mock_settings.get_ollama_url.return_value = "http://127.0.0.1:11434"
+    mock_settings.get_thinking.return_value = False
+
+    await ChatService.configure_from_settings()
+
+    mock_gateway.configure.assert_called_once_with(None, "llama3.1:8b", "http://127.0.0.1:11434", thinking=False)
+
+
+@pytest.mark.asyncio
+@patch("service.chat_service.settings_gateway")
+@patch("service.chat_service.OpenAIGateway")
+async def test_configure_uses_the_openai_key_and_model_by_default(mock_gateway, mock_settings):
+    mock_gateway.close = AsyncMock()
+    mock_settings.get_provider.return_value = "openai"
+    mock_settings.get_api_key.return_value = "sk-test"
+    mock_settings.get_openai_model.return_value = "gpt-test"
+
+    await ChatService.configure_from_settings()
+
+    mock_gateway.configure.assert_called_once_with("sk-test", "gpt-test")

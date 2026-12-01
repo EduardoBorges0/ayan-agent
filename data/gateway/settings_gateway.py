@@ -3,7 +3,15 @@ import json
 import keyring
 from keyring.errors import PasswordDeleteError
 
-from load_env import LASTFM_API_KEY, OPENAI_API_KEY, OPENAI_MODEL, SERPAPI_API_KEY, TMDB_API_KEY, USER_CONFIG_DIR
+from load_env import (
+    LASTFM_API_KEY,
+    OLLAMA_BASE_URL,
+    OPENAI_API_KEY,
+    OPENAI_MODEL,
+    SERPAPI_API_KEY,
+    TMDB_API_KEY,
+    USER_CONFIG_DIR,
+)
 
 _KEYRING_SERVICE = "ayan"
 _KEYRING_USERNAME = "openai_api_key"
@@ -60,15 +68,58 @@ def save_serpapi_api_key(api_key: str) -> None:
     keyring.set_password(_KEYRING_SERVICE, _SERPAPI_KEYRING_USERNAME, api_key)
 
 
-def get_model() -> str | None:
-    if OPENAI_MODEL:
-        return OPENAI_MODEL
+def _read_settings() -> dict:
     path = _settings_path()
     if not path.exists():
-        return None
-    return json.loads(path.read_text(encoding="utf-8")).get("model")
+        return {}
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _update_settings(**changes: str | bool) -> None:
+    # Junta às definições existentes: guardar o modelo de um provedor não apaga o do outro.
+    settings = {**_read_settings(), **changes}
+    USER_CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    _settings_path().write_text(json.dumps(settings), encoding="utf-8")
+
+
+def get_provider() -> str:
+    return "ollama" if _read_settings().get("provider") == "ollama" else "openai"
+
+
+def save_provider(provider: str) -> None:
+    _update_settings(provider=provider)
+
+
+def get_openai_model() -> str | None:
+    return OPENAI_MODEL or _read_settings().get("model")
+
+
+def get_ollama_model() -> str | None:
+    return _read_settings().get("ollama_model")
+
+
+def get_ollama_url() -> str:
+    return _read_settings().get("ollama_url") or OLLAMA_BASE_URL
+
+
+def get_model() -> str | None:
+    """Modelo do provedor ativo."""
+    return get_ollama_model() if get_provider() == "ollama" else get_openai_model()
 
 
 def save_model(model: str) -> None:
-    USER_CONFIG_DIR.mkdir(parents=True, exist_ok=True)
-    _settings_path().write_text(json.dumps({"model": model}), encoding="utf-8")
+    """Guarda o modelo da OpenAI."""
+    _update_settings(model=model)
+
+
+def save_ollama(model: str, url: str) -> None:
+    _update_settings(ollama_model=model, ollama_url=url)
+
+
+def get_thinking() -> bool:
+    # Ligado por omissão: o raciocínio aparece fechado na conversa e abre-se se o utilizador quiser.
+    return _read_settings().get("thinking", True) is True
+
+
+def save_thinking(enabled: bool) -> None:
+    _update_settings(thinking=enabled)

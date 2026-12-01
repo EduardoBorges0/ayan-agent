@@ -62,7 +62,7 @@ class SerpApiConnect:
         Levanta ProviderRejectedError (chave inválida, limite, erro da API) ou
         ProviderUnavailableError (sem resposta utilizável).
 
-        `api_key` só é passado ao validar uma chave ainda não guardada (ayan config).
+        `api_key` só é passado ao validar uma chave ainda não guardada (PUT /api/v1/setup).
         """
         key = api_key or SERPAPI_API_KEY
         if not key:

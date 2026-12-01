@@ -25,7 +25,15 @@ class ChatService:
     @staticmethod
     async def configure_from_settings() -> None:
         await OpenAIGateway.close()
-        OpenAIGateway.configure(settings_gateway.get_api_key(), settings_gateway.get_model())
+        if settings_gateway.get_provider() == "ollama":
+            OpenAIGateway.configure(
+                None,
+                settings_gateway.get_ollama_model(),
+                settings_gateway.get_ollama_url(),
+                thinking=settings_gateway.get_thinking(),
+            )
+        else:
+            OpenAIGateway.configure(settings_gateway.get_api_key(), settings_gateway.get_openai_model())
 
     @staticmethod
     async def close() -> None:
@@ -58,3 +66,12 @@ class ChatService:
             return {"success": False, "error": "llm_unavailable", "detail": exc.reason}
 
         return {"success": True, "data": sorted(m for m in model_ids if _is_chat_model(m))}
+
+    @staticmethod
+    async def available_ollama_models(base_url: str) -> dict:
+        try:
+            model_ids = await OpenAIGateway.list_ollama_model_ids(base_url)
+        except (LLMAuthenticationError, LLMUnavailableError):
+            return {"success": False, "error": "ollama_unavailable"}
+        # Modelos de embeddings não conversam; tudo o resto instalado no Ollama é candidato.
+        return {"success": True, "data": sorted(m for m in model_ids if "embed" not in m)}

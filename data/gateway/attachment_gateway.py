@@ -17,6 +17,7 @@ class AttachmentGateway:
     def __init__(self):
         self._directory = None
         self._paths: dict[str, Path] = {}
+        self._names: dict[str, str] = {}
 
     def save(self, name: str, encoded: str) -> str:
         suffix = Path(name).suffix.lower()
@@ -38,13 +39,18 @@ class AttachmentGateway:
         path = Path(self._directory.name).resolve() / f"{identifier}{suffix}"
         path.write_bytes(data)
         self._paths[identifier] = path
+        self._names[identifier] = Path(name).name
         return identifier
 
     def paths(self, identifiers: list[str]) -> tuple[Path, ...]:
         return tuple(self._paths[identifier] for identifier in identifiers)
+
+    def names(self, identifiers: list[str]) -> list[str]:
+        return [self._names[identifier] for identifier in identifiers]
 
     def close(self) -> None:
         if self._directory is not None:
             self._directory.cleanup()
             self._directory = None
         self._paths.clear()
+        self._names.clear()

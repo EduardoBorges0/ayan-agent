@@ -43,7 +43,7 @@ _READ_ONLY = ToolAnnotations(read_only_hint=True, idempotent_hint=True, open_wor
 _ERROR_MESSAGES = {
     "invalid_input": "Pedido inválido.",
     "not_found": "O Last.fm não encontrou resultados. Confirma o nome (ou usa o mbid).",
-    "invalid_api_key": "Chave do Last.fm inválida ou em falta. Corre: ayan config",
+    "invalid_api_key": "Chave do Last.fm inválida ou em falta. Configura-a nas definições do Ayan.",
     "rate_limited": "O Last.fm limitou os pedidos. Tenta de novo daqui a pouco.",
     "lastfm_error": "O Last.fm devolveu um erro.",
     "unavailable": "Não foi possível contactar o Last.fm.",

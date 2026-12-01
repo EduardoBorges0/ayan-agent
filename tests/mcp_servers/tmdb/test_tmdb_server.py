@@ -40,6 +40,34 @@ async def test_search_movies_returns_structured_page(mock_service):
 
 
 @pytest.mark.asyncio
+@patch("mcp_servers.tmdb_mcp.server.MediaService")
+async def test_empty_title_search_tells_the_model_what_to_do_next(mock_service):
+    # O qwen3.5:4b pesquisava "film noir 1940s" por título, recebia uma lista vazia e inventava erros.
+    empty = Page[MovieSummary](page=1, total_pages=1, total_results=0, results=[])
+    mock_service.search_multi = AsyncMock(return_value={"success": True, "data": empty})
+
+    result = await mcp.call_tool("search_multi", {"query": "film noir 1940s"})
+
+    assert not result.is_error
+    hint = result.structured_content["hint"]
+    assert "discover_movies" in hint and "Não é um erro" in hint
+
+
+@pytest.mark.asyncio
+@patch("mcp_servers.tmdb_mcp.server.MovieService")
+async def test_results_come_without_a_hint(mock_service):
+    page = Page[MovieSummary](page=1, total_pages=1, total_results=1, results=[MovieSummary(
+        id=603, title="Matrix", original_title="The Matrix", release_date="1999-03-31",
+        overview=None, vote_average=8.2, poster_url=None,
+    )])
+    mock_service.search = AsyncMock(return_value={"success": True, "data": page})
+
+    result = await mcp.call_tool("search_movies", {"query": "matrix"})
+
+    assert result.structured_content["hint"] is None
+
+
+@pytest.mark.asyncio
 @patch("mcp_servers.tmdb_mcp.server.MovieService")
 async def test_service_error_becomes_tool_error_with_reason(mock_service):
     mock_service.get_details = AsyncMock(

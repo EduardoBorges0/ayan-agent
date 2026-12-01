@@ -38,6 +38,7 @@ class ToolRound:
 class ModelTurn:
     text: str
     tool_calls: list[ToolCall] = field(default_factory=list)
+    reasoning: str = ""  # raciocínio que o modelo expõe (Ollama com "thinking"); a OpenAI não o devolve
 
 
 @dataclass(frozen=True)

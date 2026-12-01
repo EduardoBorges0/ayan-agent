@@ -1,3 +1,4 @@
+import time
 from collections.abc import Callable
 from pathlib import Path
 
@@ -21,6 +22,14 @@ _PERSONALITY_UNREADABLE_EVENT = "Não consegui ler o ficheiro da personalidade; 
 
 AGENT_INSTRUCTIONS = f"""És o Ayan, um assistente pessoal que corre no computador do utilizador. \
 Responde em português de Portugal, de forma clara e direta.
+
+O que fazes:
+- Ajudas sobretudo com cinema, séries, música e moda: recomendar, descobrir, comparar, montar looks. \
+Também ajudas com ficheiros do computador quando o utilizador pedir.
+- Para títulos, nomes, datas e elencos, usa as ferramentas quando as tiveres, em vez de inventar. Se \
+responderes de memória, fala só do que tens a certeza.
+- Uma pesquisa sem resultados não é um erro: não inventes erros, IDs ou explicações técnicas. Tenta outra \
+forma (outra ferramenta ou outros termos) ou diz simplesmente que não encontraste e propõe alternativas.
 
 Memória persistente sobre o utilizador (mantém-se entre conversas):
 - Usa save_memory quando aprenderes algo duradouro e útil para conversas futuras: preferências, \
@@ -111,7 +120,65 @@ async def _run_tool(
     try:
         return await tool.run(call.arguments, context)
     except ValidationError:
-        return ToolOutcome("Erro: argumentos inválidos.", status="error")
+        # Diz o que era esperado: os modelos pequenos trocam nomes (ex.: "memories" em vez de "content")
+        # e, com esta indicação, voltam a chamar a ferramenta bem.
+        expected = ", ".join(tool.definition.parameters.get("properties", {})) or "nenhum"
+        return ToolOutcome(f"Erro: argumentos inválidos. Argumentos esperados: {expected}.", status="error")
+
+
+REASONING_FLUSH_SECONDS = 0.3
+_now = time.monotonic  # separado para os testes controlarem o relógio sem mexer no do asyncio
+
+
+class _StreamReporter:
+    """Traduz os bocados da resposta do modelo em eventos para a app.
+
+    - `agent_phase` quando muda o que o modelo está a fazer: a raciocinar, a escrever, a pedir
+      uma ferramenta. É isto que mantém o estado no topo da conversa vivo.
+    - `reasoning_delta` com o raciocínio, juntado em lotes: um raciocínio típico chega em ~2000
+      bocados e cada evento fica guardado no buffer que a app relê ao arrancar.
+    - `reasoning_finished` com quanto tempo raciocinou, para a app mostrar "Pensou por N s".
+      Mede-se aqui porque a app relê os eventos ao arrancar e não saberia quando cada um chegou.
+    """
+
+    def __init__(self, progress: Callable):
+        self._progress = progress
+        self._phase: str | None = None
+        self._pending: list[str] = []
+        self._last_flush = _now()
+        self._reasoning_since = 0.0
+
+    def phase(self, phase: str) -> None:
+        if phase != self._phase:
+            self.close()
+            self._phase = phase
+            if phase == "reasoning":
+                self._reasoning_since = _now()
+            self._progress("agent_phase", phase=phase)
+
+    def __call__(self, kind: str, piece: str) -> None:
+        if kind == "reasoning":
+            self.phase("reasoning")
+            self._pending.append(piece)
+            if _now() - self._last_flush >= REASONING_FLUSH_SECONDS:
+                self.flush()
+        elif kind == "text":
+            self.phase("writing")
+        else:
+            self.close()  # pedido de ferramenta: o tool_started que se segue diz qual
+
+    def close(self) -> None:
+        """Despeja o que falta e, se estava a raciocinar, diz quanto tempo levou."""
+        self.flush()
+        if self._phase == "reasoning":
+            self._progress("reasoning_finished", seconds=round(_now() - self._reasoning_since, 1))
+            self._phase = None
+
+    def flush(self) -> None:
+        if self._pending:
+            self._progress("reasoning_delta", text="".join(self._pending))
+            self._pending = []
+        self._last_flush = _now()
 
 
 class AgentService:
@@ -136,15 +203,22 @@ class AgentService:
         definitions = [tool.definition for tool in tools]
         tool_rounds: list[ToolRound] = []
 
+        reporter = _StreamReporter(progress) if progress else None
         for round_number in range(MAX_TOOL_ROUNDS + 1):
+            if reporter:
+                # Depois de usar ferramentas, o modelo está a ler os resultados.
+                reporter.phase("thinking" if round_number == 0 else "analyzing")
             try:
                 turn = await OpenAIGateway.generate_turn(
-                    messages, instructions, definitions, tool_rounds, allow_tools=round_number < MAX_TOOL_ROUNDS
+                    messages, instructions, definitions, tool_rounds,
+                    allow_tools=round_number < MAX_TOOL_ROUNDS, on_stream=reporter,
                 )
             except LLMAuthenticationError:
                 return {"success": False, "error": "llm_auth_failed"}
             except LLMUnavailableError as exc:
                 return {"success": False, "error": "llm_unavailable", "detail": exc.reason}
+            if reporter:
+                reporter.close()
 
             if not turn.tool_calls:
                 if not turn.text.strip() and not displays:

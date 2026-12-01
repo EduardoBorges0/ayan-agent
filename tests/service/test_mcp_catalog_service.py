@@ -70,7 +70,7 @@ def _outfit_settings(mock_settings, serpapi="chave-serpapi", openai="chave-opena
     mock_settings.get_lastfm_api_key.return_value = None
     mock_settings.get_serpapi_api_key.return_value = serpapi
     mock_settings.get_api_key.return_value = openai
-    mock_settings.get_model.return_value = model
+    mock_settings.get_openai_model.return_value = model
 
 
 @patch("service.mcp_catalog_service.settings_gateway")

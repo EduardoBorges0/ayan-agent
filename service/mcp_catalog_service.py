@@ -43,7 +43,8 @@ def builtin_server_configs() -> list[McpServerConfig]:
         ))
     serpapi_api_key = settings_gateway.get_serpapi_api_key()
     openai_api_key = settings_gateway.get_api_key()
-    openai_model = settings_gateway.get_model()
+    # A pesquisa de looks usa visão da OpenAI, mesmo quando a conversa corre num modelo local.
+    openai_model = settings_gateway.get_openai_model()
     if serpapi_api_key and openai_api_key and openai_model:
         # Não é "trusted": recebe um caminho de ficheiro e envia imagens para a OpenAI e a SerpApi,
         # por isso o agente pede aprovação (mostrando o caminho) antes da primeira utilização.

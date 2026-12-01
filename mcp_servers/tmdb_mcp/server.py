@@ -109,6 +109,22 @@ def _unwrap(result: dict):
     raise ToolError(message)
 
 
+_TITLE_SEARCH_HINT = (
+    "Nada com este título ou nome. Esta pesquisa é só por título ou nome: para géneros, épocas ou temas usa "
+    "discover_movies (ou discover_tv_shows) com with_genres (IDs de list_genres), with_keywords (IDs de "
+    "search_keywords, em inglês) e datas. Não é um erro: tenta assim ou diz ao utilizador que não encontraste."
+)
+_KEYWORD_HINT = (
+    "Nenhuma palavra-chave. Os nomes estão em inglês: pesquisa em inglês e uma ideia de cada vez "
+    "(ex.: film noir, revenge). Não é um erro: tenta outros termos."
+)
+
+
+def _hinted(page, hint: str):
+    """Junta uma dica a uma página vazia, para o modelo saber o que fazer a seguir."""
+    return page.model_copy(update={"hint": hint}) if page.total_results == 0 else page
+
+
 def _given(arguments: dict) -> dict:
     return {name: value for name, value in arguments.items() if value is not None}
 
@@ -122,8 +138,9 @@ async def search_movies(
     year: Annotated[int | None, Field(ge=1870, le=2100, description="Ano de estreia, para filtrar.")] = None,
     page: PageNumber = 1,
 ) -> Page[MovieSummary]:
-    """Pesquisa filmes no TMDB pelo título."""
-    return _unwrap(await MovieService.search(query, page, year))
+    """Pesquisa filmes pelo TÍTULO. Não serve para géneros, épocas ou temas (ex.: «noir dos anos 40»): para isso \
+usa discover_movies com with_genres (list_genres), with_keywords (search_keywords) e datas."""
+    return _hinted(_unwrap(await MovieService.search(query, page, year)), _TITLE_SEARCH_HINT)
 
 
 @mcp.tool(annotations=_READ_ONLY)
@@ -204,8 +221,8 @@ async def get_related_movies(
 
 @mcp.tool(annotations=_READ_ONLY)
 async def search_tv_shows(query: Query, page: PageNumber = 1) -> Page[TvShowSummary]:
-    """Pesquisa séries de televisão no TMDB pelo nome."""
-    return _unwrap(await TvService.search(query, page))
+    """Pesquisa séries pelo NOME. Para géneros, épocas ou temas usa discover_tv_shows."""
+    return _hinted(_unwrap(await TvService.search(query, page)), _TITLE_SEARCH_HINT)
 
 
 @mcp.tool(annotations=_READ_ONLY)
@@ -308,8 +325,10 @@ async def list_genres(media_type: MediaKindParam) -> list[GenreSummary]:
 
 @mcp.tool(annotations=_READ_ONLY)
 async def search_keywords(query: Query, page: PageNumber = 1) -> Page[KeywordSummary]:
-    """Pesquisa palavras-chave (temas, ex.: vingança, viagem no tempo) para usar em with_keywords."""
-    return _unwrap(await KeywordService.search(query, page))
+    """Pesquisa palavras-chave (temas) para usar em with_keywords. Os nomes estão em INGLÊS: pesquisa em inglês e \
+uma ideia de cada vez (ex.: film noir, revenge, time travel). Em português ou com várias ideias juntas não encontra \
+nada."""
+    return _hinted(_unwrap(await KeywordService.search(query, page)), _KEYWORD_HINT)
 
 
 @mcp.tool(annotations=_READ_ONLY)
@@ -350,8 +369,9 @@ async def search_companies(query: Query, page: PageNumber = 1) -> Page[CompanySu
 
 @mcp.tool(annotations=_READ_ONLY)
 async def search_multi(query: Query, page: PageNumber = 1) -> Page[MediaItem]:
-    """Pesquisa filmes, séries e pessoas de uma só vez, quando não se sabe de que tipo é."""
-    return _unwrap(await MediaService.search_multi(query, page))
+    """Pesquisa filmes, séries e pessoas pelo título ou nome, quando não se sabe de que tipo é. Não serve para \
+géneros, épocas ou temas: para isso usa discover_movies ou discover_tv_shows."""
+    return _hinted(_unwrap(await MediaService.search_multi(query, page)), _TITLE_SEARCH_HINT)
 
 
 @mcp.tool(annotations=_READ_ONLY)
