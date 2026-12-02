@@ -14,6 +14,14 @@ Não uses `--reload` nem `--workers`. A sessão do agente e o buffer de eventos 
 
 A chave da OpenAI, o modelo e as chaves opcionais configuram-se pela própria API (`PUT /api/v1/setup`).
 
+## Usar a GPU com o Ollama local
+
+No Windows e no Linux, o Ayan habilita Vulkan e permite GPUs integradas ao iniciar o Ollama. O Ollama escolhe a GPU e o backend de acordo com os drivers disponíveis. NVIDIA pode usar CUDA, AMD pode usar ROCm ou Vulkan e Intel pode usar Vulkan. [GPUs compatíveis com o Ollama](https://docs.ollama.com/gpu)
+
+O catálogo lê as GPUs pelo DXGI no Windows. No Linux, instala `vulkaninfo` para listar as GPUs Vulkan no catálogo. A memória partilhada das GPUs integradas entra na estimativa de RAM. Para conferir a aceleração real, envia uma mensagem ao modelo e consulta a coluna `PROCESSOR` de `ollama ps`.
+
+Se já tiveres um servidor Ollama a correr, ele usa as variáveis com que foi iniciado. Para ativar Vulkan nesse servidor, define `OLLAMA_VULKAN=1` no ambiente do Ollama e reinicia-o. Para permitir uma GPU integrada, define também `OLLAMA_IGPU_ENABLE=1`. [Configuração do Ollama](https://docs.ollama.com/faq)
+
 ## Expor a API na rede
 
 O servidor escuta só em `127.0.0.1`. O agente executa PowerShell e servidores MCP na máquina do backend. Para o telemóvel chegar à API, muda o `--host` de forma deliberada e protege a rede.

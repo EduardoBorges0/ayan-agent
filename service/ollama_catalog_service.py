@@ -89,12 +89,13 @@ async def _read_hardware(base_url: str) -> Hardware | None:
     if urlsplit(base_url).hostname not in _LOCAL_HOSTS:
         return None  # o Ollama corre noutra máquina: o hardware daqui não diz nada sobre ela
     gpus, (ram_total, ram_available), (cpu_name, cpu_threads), loaded = await asyncio.gather(
-        asyncio.to_thread(hardware_gateway.list_nvidia_gpus),
+        asyncio.to_thread(hardware_gateway.list_gpus),
         asyncio.to_thread(hardware_gateway.read_memory),
         asyncio.to_thread(hardware_gateway.read_cpu),
         OllamaModelGateway.loaded_vram(base_url),
     )
-    if gpus and loaded:
+    if len(gpus) == 1 and loaded:
+        # /api/ps agrega o valor por modelo e não indica em que adaptador foi alocado.
         # Não se soma ao "livre" (o utilizador compara com o Gestor de Tarefas): fica à parte, e a
         # estimativa conta-a porque o Ollama liberta essa VRAM ao trocar de modelo.
         used = min(loaded, gpus[0].vram_total - gpus[0].vram_free)

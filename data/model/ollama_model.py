@@ -15,7 +15,7 @@ PullStatus = Literal["downloading", "done", "error"]
 class Gpu(BaseModel):
     name: str
     vram_total: int
-    vram_free: int  # livre agora, como no nvidia-smi / Gestor de Tarefas
+    vram_free: int  # memória dedicada disponível, conforme a leitura do sistema ou do driver
     # Ocupada pelos modelos que o Ollama tem carregados. Não está livre, mas o Ollama liberta-a ao
     # trocar de modelo, por isso conta para saber se outro modelo cabe.
     vram_ollama: int = 0

@@ -30,6 +30,68 @@ def test_without_nvidia_smi_there_is_no_gpu(monkeypatch, failure):
     assert hardware_gateway.list_nvidia_gpus() == []
 
 
+def test_dxgi_lists_all_three_vendors_and_uses_each_adapters_vram_counter(monkeypatch):
+    adapters = [
+        hardware_gateway._AdapterDesc(name, vendor, device, 0, 0, total * MIB, 0, 0, luid, 0, flags)
+        for name, vendor, device, total, luid, flags in [
+            ("AMD Radeon RX 7600", 0x1002, 0x7480, 8192, 1, 0),
+            ("Intel Arc A770", 0x8086, 0x56A0, 16384, 2, 0),
+            ("NVIDIA RTX 4050", 0x10DE, 0x28A1, 6144, 3, 0),
+            ("AMD Radeon RX 7600", 0x1002, 0x7480, 8192, 4, 0),  # entrada duplicada sem contador
+            ("Microsoft Basic Render Driver", 0x1414, 0x008C, 0, 5, 2),
+            ("Intel Graphics", 0x8086, 0x4626, 0, 6, 0),
+        ]
+    ]
+    monkeypatch.setattr(hardware_gateway, "_dxgi_adapters", lambda: adapters)
+    monkeypatch.setattr(hardware_gateway, "_windows_dedicated_usage", lambda: {
+        "luid_0x00000000_0x00000001_phys_0": 1024 * MIB,
+        "luid_0x00000000_0x00000002_phys_0": 2048 * MIB,
+        "luid_0x00000000_0x00000003_phys_0": 512 * MIB,
+    })
+    monkeypatch.setattr(hardware_gateway.sys, "platform", "win32")
+
+    assert [(gpu.name, gpu.vram_total // MIB, gpu.vram_free // MIB) for gpu in hardware_gateway.list_gpus()] == [
+        ("AMD Radeon RX 7600", 8192, 7168),
+        ("Intel Arc A770", 16384, 14336),
+        ("NVIDIA RTX 4050", 6144, 5632),
+        ("Intel Graphics", 0, 0),
+    ]
+
+
+def test_vulkan_reads_local_heaps_without_counting_shared_ram_or_duplicating_nvidia(monkeypatch):
+    output = """GPU0:
+    vendorID = 0x1002
+    deviceType = PHYSICAL_DEVICE_TYPE_DISCRETE_GPU
+    deviceName = AMD Radeon RX 7600
+VkPhysicalDeviceMemoryProperties:
+    memoryHeaps[0]:
+        size = 8589934592
+        budget = 6442450944
+        usage = 1073741824
+        MEMORY_HEAP_DEVICE_LOCAL_BIT
+    memoryHeaps[1]:
+        size = 8589934592
+        budget = 8589934592
+        usage = 0
+memoryTypes: count = 2
+GPU1:
+    vendorID = 0x8086
+    deviceType = PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU
+    deviceName = Intel Graphics
+GPU2:
+    vendorID = 0x10de
+    deviceType = PHYSICAL_DEVICE_TYPE_DISCRETE_GPU
+    deviceName = NVIDIA RTX 4050
+"""
+    monkeypatch.setattr(hardware_gateway.subprocess, "run", MagicMock(return_value=MagicMock(stdout=output)))
+
+    gpus = hardware_gateway._list_vulkan_gpus(include_nvidia=False)
+
+    assert [(gpu.name, gpu.vram_total // MIB, gpu.vram_free // MIB) for gpu in gpus] == [
+        ("AMD Radeon RX 7600", 8192, 5120), ("Intel Graphics", 0, 0),
+    ]
+
+
 def test_reads_real_memory_and_cpu_of_this_machine():
     total, available = hardware_gateway.read_memory()
     name, threads = hardware_gateway.read_cpu()
@@ -70,6 +132,25 @@ def test_spawns_ollama_serve_hidden_with_its_host_and_a_log(monkeypatch, tmp_pat
     assert kwargs["env"]["OLLAMA_HOST"] == "127.0.0.1:11434"
     assert kwargs["stdin"] is subprocess.DEVNULL
     assert (tmp_path / "ollama.log").exists()
+
+
+@pytest.mark.parametrize("platform, override, expected", [
+    ("linux", None, "1"), ("linux", "0", "0"), ("darwin", None, None),
+])
+def test_defaults_to_vulkan_and_integrated_gpus_when_supported(monkeypatch, tmp_path, platform, override, expected):
+    popen = MagicMock()
+    monkeypatch.setattr(ollama_server_gateway.subprocess, "Popen", popen)
+    monkeypatch.setattr(ollama_server_gateway.sys, "platform", platform)
+    for name in ("OLLAMA_VULKAN", "OLLAMA_IGPU_ENABLE"):
+        monkeypatch.delenv(name, raising=False)
+        if override is not None:
+            monkeypatch.setenv(name, override)
+
+    ollama_server_gateway.spawn_server("ollama", "127.0.0.1:11434", tmp_path / "ollama.log")
+
+    env = popen.call_args.kwargs["env"]
+    assert env.get("OLLAMA_VULKAN") == expected
+    assert env.get("OLLAMA_IGPU_ENABLE") == expected
 
 
 @pytest.fixture

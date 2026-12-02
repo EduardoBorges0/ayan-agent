@@ -58,6 +58,9 @@ def spawn_server(executable: str, host: str, log_path: Path) -> None:
     """
     log_path.parent.mkdir(parents=True, exist_ok=True)
     env = {**os.environ, "OLLAMA_HOST": host}
+    if sys.platform in {"win32", "linux"}:
+        env.setdefault("OLLAMA_VULKAN", "1")
+        env.setdefault("OLLAMA_IGPU_ENABLE", "1")
     options: dict = {"start_new_session": True}
     if sys.platform == "win32":
         options = {"creationflags": subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP}

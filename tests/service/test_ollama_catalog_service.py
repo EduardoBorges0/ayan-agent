@@ -186,7 +186,7 @@ async def test_remote_ollama_has_no_local_hardware_estimate(monkeypatch):
     monkeypatch.setattr(ollama_catalog_service.OllamaRegistryGateway, "download_size", AsyncMock(return_value=GIB))
     monkeypatch.setattr(ollama_catalog_service, "_download_sizes", {})
     gpus = AsyncMock()
-    monkeypatch.setattr(ollama_catalog_service.hardware_gateway, "list_nvidia_gpus", gpus)
+    monkeypatch.setattr(ollama_catalog_service.hardware_gateway, "list_gpus", gpus)
 
     result = await OllamaCatalogService.catalog("http://192.168.1.50:11434")
 
@@ -212,11 +212,12 @@ def test_only_listed_models_can_be_downloaded():
 
 
 @pytest.mark.asyncio
-async def test_free_vram_matches_task_manager_and_ollamas_share_is_reported_apart(monkeypatch):
+@pytest.mark.parametrize("gpu_name", ["NVIDIA RTX 4050", "AMD Radeon RX 7600", "Intel Arc A770"])
+async def test_free_vram_matches_task_manager_and_ollamas_share_is_reported_apart(monkeypatch, gpu_name):
     # Medido: nvidia-smi 0,26 GB livres com o qwen3.5:9b do Ollama a ocupar 3,19 GB.
     gateway = ollama_catalog_service.hardware_gateway
-    monkeypatch.setattr(gateway, "list_nvidia_gpus", lambda: [
-        Gpu(name="RTX 4050", vram_total=6 * GIB, vram_free=int(0.26 * GIB)),
+    monkeypatch.setattr(gateway, "list_gpus", lambda: [
+        Gpu(name=gpu_name, vram_total=6 * GIB, vram_free=int(0.26 * GIB)),
     ])
     monkeypatch.setattr(gateway, "read_memory", lambda: (16 * GIB, 8 * GIB))
     monkeypatch.setattr(gateway, "read_cpu", lambda: ("i7", 16))
@@ -227,6 +228,7 @@ async def test_free_vram_matches_task_manager_and_ollamas_share_is_reported_apar
     hardware = await ollama_catalog_service._read_hardware("http://localhost:11434")
 
     gpu = hardware.gpus[0]
+    assert gpu.name == gpu_name
     assert gpu.vram_free == int(0.26 * GIB)  # o mesmo que o Gestor de Tarefas mostra
     assert gpu.vram_ollama == int(3.19 * GIB)
     # Para a estimativa conta: o Ollama liberta essa VRAM ao trocar de modelo.
