@@ -1,13 +1,15 @@
 import json
 
 import keyring
-from keyring.errors import PasswordDeleteError
+from keyring.errors import NoKeyringError, PasswordDeleteError
 
 from load_env import (
     LASTFM_API_KEY,
     OLLAMA_BASE_URL,
     OPENAI_API_KEY,
     OPENAI_MODEL,
+    PINECONE_API_KEY,
+    PINECONE_INDEX_HOST,
     SERPAPI_API_KEY,
     TMDB_API_KEY,
     USER_CONFIG_DIR,
@@ -18,6 +20,42 @@ _KEYRING_USERNAME = "openai_api_key"
 _TMDB_KEYRING_USERNAME = "tmdb_api_key"
 _LASTFM_KEYRING_USERNAME = "lastfm_api_key"
 _SERPAPI_KEYRING_USERNAME = "serpapi_api_key"
+_PINECONE_KEYRING_USERNAME = "pinecone_settings"
+
+
+def pinecone_settings_from_env() -> tuple[bool, bool]:
+    return bool(PINECONE_API_KEY), bool(PINECONE_INDEX_HOST)
+
+
+def _stored_pinecone_settings() -> tuple[str, str, str]:
+    try:
+        stored = keyring.get_password(_KEYRING_SERVICE, _PINECONE_KEYRING_USERNAME)
+    except NoKeyringError:
+        stored = None
+    if stored:
+        key, index, host = json.loads(stored)
+        return key, index, host
+    return "", "", ""
+
+
+def get_pinecone_settings() -> tuple[str, str, str]:
+    """Returns the effective API key, index shown in settings, and index host."""
+    if PINECONE_API_KEY and PINECONE_INDEX_HOST:
+        return PINECONE_API_KEY, PINECONE_INDEX_HOST, PINECONE_INDEX_HOST
+    key, index, host = _stored_pinecone_settings()
+    return PINECONE_API_KEY or key, PINECONE_INDEX_HOST or index, PINECONE_INDEX_HOST or host
+
+
+def save_pinecone_settings(key: str, index: str, host: str) -> None:
+    saved_key, saved_index, saved_host = _stored_pinecone_settings()
+    stored = (
+        saved_key if PINECONE_API_KEY else key,
+        saved_index if PINECONE_INDEX_HOST else index,
+        saved_host if PINECONE_INDEX_HOST else host,
+    )
+    keyring.set_password(
+        _KEYRING_SERVICE, _PINECONE_KEYRING_USERNAME, json.dumps(stored),
+    )
 
 
 def _settings_path():

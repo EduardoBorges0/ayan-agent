@@ -37,8 +37,8 @@ class OpenAIConnect:
         cls._client = None
 
     @classmethod
-    def is_local(cls) -> bool:
-        return cls._ollama_url is not None
+    def ollama_url(cls) -> str | None:
+        return cls._ollama_url
 
     @classmethod
     def thinking(cls) -> bool:

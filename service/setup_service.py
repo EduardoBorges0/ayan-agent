@@ -1,6 +1,13 @@
 import asyncio
 from urllib.parse import urlsplit
 
+from data.gateway import settings_gateway
+from data.gateway.knowledge_gateway import (
+    InvalidPineconeIndex,
+    InvalidPineconeKey,
+    KnowledgeGateway,
+    KnowledgeGatewayError,
+)
 from load_env import LASTFM_API_KEY, OPENAI_MODEL, SERPAPI_API_KEY, TMDB_API_KEY
 from service.credentials_service import CredentialsService
 
@@ -24,6 +31,39 @@ def normalize_ollama_url(url: str) -> str | None:
 
 
 class SetupService:
+    @staticmethod
+    def pinecone_status() -> dict:
+        key, index, _ = settings_gateway.get_pinecone_settings()
+        key_from_env, index_from_env = settings_gateway.pinecone_settings_from_env()
+        return {
+            "configured": KnowledgeGateway.configured(),
+            "key_configured": bool(key),
+            "key_from_env": key_from_env,
+            "index": index,
+            "index_from_env": index_from_env,
+        }
+
+    @staticmethod
+    async def save_pinecone(key: str, index: str) -> dict:
+        saved_key, saved_index, _ = settings_gateway.get_pinecone_settings()
+        key_from_env, index_from_env = settings_gateway.pinecone_settings_from_env()
+        key = saved_key if key_from_env else key or saved_key
+        index = saved_index if index_from_env else index
+        if not key or any(not 33 <= ord(char) <= 126 for char in key):
+            return {"success": False, "error": "invalid_pinecone_key"}
+        try:
+            host = await KnowledgeGateway.resolve_index(key, index)
+        except InvalidPineconeKey:
+            return {"success": False, "error": "invalid_pinecone_key"}
+        except InvalidPineconeIndex:
+            return {"success": False, "error": "invalid_pinecone_index"}
+        except KnowledgeGatewayError:
+            return {"success": False, "error": "pinecone_unavailable"}
+
+        if not (key_from_env and index_from_env):
+            settings_gateway.save_pinecone_settings(key, index, host)
+        return {"success": True, "data": SetupService.pinecone_status()}
+
     @staticmethod
     def status() -> dict:
         provider = CredentialsService.get_provider()

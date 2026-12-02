@@ -53,7 +53,8 @@ async def test_instructions_include_memories_and_current_folder(mock_gateway, mo
 @pytest.mark.asyncio
 @patch("service.agent.agent_service.MemoryService")
 @patch("service.agent.agent_service.OpenAIGateway")
-async def test_all_tools_are_offered_to_the_model(mock_gateway, mock_memory):
+async def test_all_tools_are_offered_to_the_model(mock_gateway, mock_memory, monkeypatch):
+    monkeypatch.setattr("data.gateway.knowledge_gateway.get_pinecone_settings", lambda: ("", "", ""))
     mock_memory.list_memories = _no_memories()
     mock_memory.get_summary = _summary()
     mock_gateway.generate_turn = AsyncMock(return_value=ModelTurn(text="Olá!"))

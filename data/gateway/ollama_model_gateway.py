@@ -4,7 +4,7 @@ from collections.abc import AsyncIterator
 
 import httpx
 
-from config.connections.ollama_http_connection import new_ollama_client
+from config.connections.ollama_http_connection import new_ollama_client, ollama_context_options
 
 
 class OllamaUnavailableError(Exception):
@@ -69,7 +69,9 @@ class OllamaModelGateway:
         """Carrega o modelo na memória sem gerar nada (um pedido sem prompt só carrega)."""
         try:
             async with new_ollama_client(base_url, pulling=True) as client:
-                _json(await client.post("/api/generate", json={"model": name, "keep_alive": keep_alive}))
+                _json(await client.post("/api/generate", json={
+                    "model": name, "keep_alive": keep_alive, "options": ollama_context_options(),
+                }))
         except httpx.HTTPError as exc:
             raise OllamaUnavailableError(type(exc).__name__) from None
 

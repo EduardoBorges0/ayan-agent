@@ -48,3 +48,18 @@ class SetupRequest(BaseModel):
     tmdb: SetupValue | None = None
     lastfm: SetupValue | None = None
     serpapi: SetupValue | None = None
+
+
+class PineconeStatus(BaseModel):
+    configured: bool
+    key_configured: bool
+    key_from_env: bool
+    index: str
+    index_from_env: bool
+
+
+class PineconeSetupRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    api_key: Annotated[str, StringConstraints(strip_whitespace=True, max_length=1024)] = ""
+    index: UrlValue

@@ -7,7 +7,12 @@ from uuid import uuid4
 
 from PIL import Image
 
-from data.model.attachment_model import MAX_ATTACHMENT_DATA_LENGTH, MAX_PHOTO_BYTES
+from data.model.attachment_model import (
+    DOCUMENT_SUFFIXES,
+    MAX_ATTACHMENT_BYTES,
+    MAX_ATTACHMENT_DATA_LENGTH,
+    DocumentAttachment,
+)
 from load_env import USER_CONFIG_DIR
 
 _FORMATS = {".jpg": "JPEG", ".jpeg": "JPEG", ".png": "PNG", ".webp": "WEBP"}
@@ -21,14 +26,22 @@ class AttachmentGateway:
 
     def save(self, name: str, encoded: str) -> str:
         suffix = Path(name).suffix.lower()
-        if suffix not in _FORMATS or len(encoded) > MAX_ATTACHMENT_DATA_LENGTH:
+        if suffix not in _FORMATS and suffix not in DOCUMENT_SUFFIXES:
+            raise ValueError("invalid_attachment")
+        if len(encoded) > MAX_ATTACHMENT_DATA_LENGTH:
             raise ValueError("invalid_attachment")
         try:
             data = base64.b64decode(encoded, validate=True)
-            if len(data) > MAX_PHOTO_BYTES:
+            if not data or len(data) > MAX_ATTACHMENT_BYTES:
                 raise ValueError("invalid_attachment")
-            with Image.open(io.BytesIO(data), formats=(_FORMATS[suffix],)) as image:
-                image.verify()
+            if suffix in _FORMATS:
+                with Image.open(io.BytesIO(data), formats=(_FORMATS[suffix],)) as image:
+                    image.verify()
+            elif suffix == ".pdf":
+                if b"%PDF-" not in data[:1024]:
+                    raise ValueError("invalid_attachment")
+            elif "\x00" in data.decode("utf-8-sig"):
+                raise ValueError("invalid_attachment")
         except (binascii.Error, OSError, SyntaxError, Image.DecompressionBombError) as exc:
             raise ValueError("invalid_attachment") from exc
 
@@ -47,6 +60,13 @@ class AttachmentGateway:
 
     def names(self, identifiers: list[str]) -> list[str]:
         return [self._names[identifier] for identifier in identifiers]
+
+    def documents(self, identifiers: list[str]) -> dict[str, DocumentAttachment]:
+        return {
+            identifier: DocumentAttachment(self._paths[identifier], self._names[identifier])
+            for identifier in identifiers
+            if self._paths[identifier].suffix in DOCUMENT_SUFFIXES
+        }
 
     def close(self) -> None:
         if self._directory is not None:

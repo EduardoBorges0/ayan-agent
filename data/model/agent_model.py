@@ -5,6 +5,8 @@ from dataclasses import dataclass, field
 from inspect import isawaitable
 from pathlib import Path
 
+from data.model.attachment_model import DocumentAttachment
+
 Approval = Callable[[str], bool | Awaitable[bool]]
 
 
@@ -56,6 +58,8 @@ class ToolContext:
     approved_folders: set[Path] = field(default_factory=set)
     session_tools: tuple[AgentTool, ...] = ()
     approved_tools: set[str] = field(default_factory=set)
+    documents: dict[str, DocumentAttachment] = field(default_factory=dict)
+    user_text: str = ""
 
     async def request_approval(self, description: str) -> bool:
         decision = self.confirm(description)

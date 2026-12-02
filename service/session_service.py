@@ -5,6 +5,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from data.gateway.attachment_gateway import AttachmentGateway
+from data.model.attachment_model import DocumentAttachment
 from data.model.mcp_model import McpConnection
 from service.agent.agent_session_service import AgentSessionService
 from service.chat_service import ChatService
@@ -132,7 +133,8 @@ class SessionService:
         if self._session is None:
             return failure("setup_required")
         try:
-            photos = self._attachments.paths(attachment_ids)
+            documents = self._attachments.documents(attachment_ids)
+            photos = self._attachments.paths([identifier for identifier in attachment_ids if identifier not in documents])
             names = self._attachments.names(attachment_ids)
         except KeyError:
             return failure("invalid_attachment")
@@ -141,14 +143,20 @@ class SessionService:
         self._cancel_learning()
         self._emit("user_message", text=text.strip(), attachments=names)
         self._emit("turn_started")
+        default_prompt = "O utilizador anexou um documento sem indicar o que fazer." if documents else PHOTO_ONLY_PROMPT
         self._turn = asyncio.create_task(
-            self._run_turn(self._session, text.strip() or PHOTO_ONLY_PROMPT, photos, (text.strip(), names))
+            self._run_turn(self._session, text.strip() or default_prompt, photos, (text.strip(), names), documents)
         )
         self._turn.add_done_callback(self._finish_turn)
         return success()
 
     async def _run_turn(
-        self, session: AgentSessionService, text: str, photos: tuple[Path, ...], shown: tuple[str, list[str]]
+        self,
+        session: AgentSessionService,
+        text: str,
+        photos: tuple[Path, ...],
+        shown: tuple[str, list[str]],
+        documents: dict[str, DocumentAttachment],
     ) -> None:
         if CredentialsService.get_provider() == "ollama":
             # Se o Ollama parou (ou o PC reiniciou), arranca-o antes de responder.
@@ -157,7 +165,8 @@ class SessionService:
                 self._emit("turn_failed", error=running["error"])
                 return
         try:
-            result = await session.send_message(text, self._emit, photos, shown)
+            options = {"documents": documents} if documents else {}
+            result = await session.send_message(text, self._emit, photos, shown, **options)
         except Exception:
             logger.exception("Erro inesperado durante o turno.")
             self._emit("turn_failed", error="unexpected_error")

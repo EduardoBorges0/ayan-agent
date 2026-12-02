@@ -23,6 +23,8 @@ OLLAMA_TIMEOUT_SECONDS = float(os.getenv("OLLAMA_TIMEOUT_SECONDS", "180"))
 # Quanto tempo o Ollama mantém o modelo carregado sem uso. Por omissão o Ollama usa 5 min e a
 # mensagem seguinte esperava ~9 s a recarregá-lo (medido); com o modelo já carregado responde em 0,2 s.
 OLLAMA_KEEP_ALIVE = os.getenv("OLLAMA_KEEP_ALIVE", "30m")
+# Janela para instruções, histórico e ferramentas. Zero usa a configuração do Ollama.
+AYAN_OLLAMA_NUM_CTX = int(os.getenv("AYAN_OLLAMA_NUM_CTX", "16384"))
 # Com o raciocínio ligado o modelo gasta muitos tokens antes de responder: limite maior.
 OLLAMA_THINKING_MAX_TOKENS = int(os.getenv("OLLAMA_THINKING_MAX_TOKENS", "8192"))
 
@@ -36,3 +38,6 @@ TMDB_API_KEY = os.getenv("TMDB_API_KEY")
 LASTFM_API_KEY = os.getenv("LASTFM_API_KEY")
 SERPAPI_API_KEY = os.getenv("SERPAPI_API_KEY")
 MCP_TIMEOUT_SECONDS = float(os.getenv("MCP_TIMEOUT_SECONDS", "60"))
+PINECONE_API_KEY = os.getenv("PINECONE_API_KEY", "").strip()
+PINECONE_INDEX_HOST = os.getenv("PINECONE_INDEX_HOST", "").strip()
+PINECONE_NAMESPACE = os.getenv("PINECONE_NAMESPACE", "ayan-knowledge").strip() or "ayan-knowledge"

@@ -5,9 +5,11 @@ from contextlib import contextmanager
 import openai
 
 from config.connections.openai_connection import OpenAIConnect
+from data.gateway import ollama_chat_gateway
+from data.gateway.ollama_model_gateway import OllamaUnavailableError
 from data.model.agent_model import ModelTurn, ToolCall, ToolDefinition, ToolRound
 from data.model.chat_model import ChatMessage
-from load_env import OLLAMA_KEEP_ALIVE, OLLAMA_THINKING_MAX_TOKENS, OPENAI_MAX_OUTPUT_TOKENS
+from load_env import OPENAI_MAX_OUTPUT_TOKENS
 
 logger = logging.getLogger(__name__)
 
@@ -44,7 +46,7 @@ def _translate_openai_errors(log_details: bool = True) -> Iterator[None]:
 
 
 def _to_openai_messages(
-    messages: Sequence[ChatMessage], instructions: str, tool_rounds: Sequence[ToolRound]
+    messages: Sequence[ChatMessage], instructions: str, tool_rounds: Sequence[ToolRound] = ()
 ) -> list[dict]:
     openai_messages = [{"role": "system", "content": instructions}]
     openai_messages += [{"role": message.role, "content": message.content} for message in messages]
@@ -136,27 +138,25 @@ class OpenAIGateway:
     ) -> ModelTurn:
         """Uma volta do modelo. Com `on_stream`, recebe a resposta aos bocados e avisa à medida
         que chega raciocínio ("reasoning"), texto ("text") ou um pedido de ferramenta ("tool")."""
+        model = OpenAIConnect.get_model()
+        if ollama_url := OpenAIConnect.ollama_url():
+            try:
+                return await ollama_chat_gateway.generate_turn(
+                    ollama_url, model, _to_openai_messages(messages, instructions),
+                    [_to_openai_tool(tool) for tool in tools] if allow_tools else [],
+                    tool_rounds, reasoning and OpenAIConnect.thinking(), on_stream,
+                )
+            except OllamaUnavailableError as exc:
+                logger.warning("Falha ao contactar o Ollama (%s): %s", model, exc)
+                raise LLMUnavailableError(str(exc)) from exc
+
         client = OpenAIConnect.get_client()
         request = {
-            "model": OpenAIConnect.get_model(),
+            "model": model,
             "messages": _to_openai_messages(messages, instructions, tool_rounds),
+            "max_completion_tokens": OPENAI_MAX_OUTPUT_TOKENS,
+            "store": False,
         }
-        if OpenAIConnect.is_local():
-            # Mantém o modelo carregado entre mensagens (o Ollama descarrega-o após 5 min por omissão).
-            request["extra_body"] = {"keep_alive": OLLAMA_KEEP_ALIVE}
-            # A API compatível do Ollama só conhece max_tokens e não tem "store".
-            # Tarefas de fundo (resumos, memória) passam reasoning=False: não precisam de pensar.
-            if reasoning and OpenAIConnect.thinking():
-                # Raciocinar gasta muitos tokens antes da resposta (medido: ~2000 numa pergunta simples).
-                request["max_tokens"] = OLLAMA_THINKING_MAX_TOKENS
-            else:
-                request["max_tokens"] = OPENAI_MAX_OUTPUT_TOKENS
-                # Sem isto, modelos que "pensam" (qwen3.5, ...) gastavam o limite todo a raciocinar e
-                # devolviam resposta vazia. "none" desliga o raciocínio; os outros modelos ignoram-no.
-                request["reasoning_effort"] = "none"
-        else:
-            request["max_completion_tokens"] = OPENAI_MAX_OUTPUT_TOKENS
-            request["store"] = False
         if tools:
             request["tools"] = [_to_openai_tool(tool) for tool in tools]
             request["tool_choice"] = "auto" if allow_tools else "none"

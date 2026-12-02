@@ -2,7 +2,14 @@ from fastapi import APIRouter
 
 from controller.dependencies import Session
 from controller.errors import data_or_raise
-from data.model.setup_model import ModelList, ModelsRequest, SetupRequest, SetupStatus
+from data.model.setup_model import (
+    ModelList,
+    ModelsRequest,
+    PineconeSetupRequest,
+    PineconeStatus,
+    SetupRequest,
+    SetupStatus,
+)
 from service.setup_service import SetupService
 
 router = APIRouter()
@@ -21,3 +28,13 @@ async def list_models(body: ModelsRequest):
 @router.put("", response_model=SetupStatus)
 async def save_setup(session: Session, body: SetupRequest):
     return data_or_raise(await session.save_setup(body.model_dump(exclude_none=True)))
+
+
+@router.get("/pinecone", response_model=PineconeStatus)
+def get_pinecone_setup():
+    return SetupService.pinecone_status()
+
+
+@router.put("/pinecone", response_model=PineconeStatus)
+async def save_pinecone_setup(body: PineconeSetupRequest):
+    return data_or_raise(await SetupService.save_pinecone(body.api_key, body.index))

@@ -30,6 +30,8 @@ def keyring(monkeypatch, tmp_path) -> FakeKeyring:
     monkeypatch.setattr("data.gateway.settings_gateway.USER_CONFIG_DIR", tmp_path)
     for name in ("OPENAI_API_KEY", "OPENAI_MODEL", "TMDB_API_KEY", "LASTFM_API_KEY", "SERPAPI_API_KEY"):
         monkeypatch.setattr(f"data.gateway.settings_gateway.{name}", None)
+    monkeypatch.setattr("data.gateway.settings_gateway.PINECONE_API_KEY", "")
+    monkeypatch.setattr("data.gateway.settings_gateway.PINECONE_INDEX_HOST", "")
     monkeypatch.setattr("data.gateway.settings_gateway.OLLAMA_BASE_URL", "http://localhost:11434")
     monkeypatch.setattr("service.setup_service.OPENAI_MODEL", None)
     monkeypatch.setattr("service.setup_service._OPTIONAL", {"tmdb": None, "lastfm": None, "serpapi": None})

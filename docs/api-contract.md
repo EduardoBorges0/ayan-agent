@@ -26,6 +26,8 @@ Substitui a ponte pywebview (`controller/desktop_controller.py`, `AyanApi`). O f
 | POST | /setup/ollama/start | `{ollama_url?: string ≤512}` | 200 `OllamaStatus`. Se o Ollama local estiver instalado e parado, o backend arranca `ollama serve` em segundo plano (sem janela, log em `ollama.log` na pasta de configuração) e espera até 25 s que responda. Fica a correr se o backend parar. Nunca arranca nada para um endereço que não seja localhost. Erros: 412 `ollama_not_installed`, 502 `ollama_unavailable` (outra máquina), `ollama_start_failed`. O backend faz o mesmo sozinho no arranque (com o Ollama escolhido), no catálogo, ao listar e guardar modelos e antes de cada turno (que falha com `turn_failed` e um destes códigos) |
 | POST | /setup/ollama/pulls | `{model, ollama_url?}`; `model` só aceita `[a-z0-9._-]` (com `:tag`) | 202 `Pull {model, status: "downloading" ou "done" ou "error", completed, total, error}`. Só modelos da lista de recomendações (422 `model_not_offered`). Pedir o mesmo modelo durante o download devolve o progresso atual, não arranca outro |
 | GET | /setup/ollama/pulls | — | 200 `{pulls: Pull[]}`, para acompanhar o progresso (a app consulta a cada segundo enquanto há downloads) |
+| GET | /setup/pinecone | — | 200 `{configured, key_configured, key_from_env, index, index_from_env}`. O campo `index` contém o nome ou host. A chave nunca aparece na resposta. |
+| PUT | /setup/pinecone | `{api_key?: string ≤1024, index: string ≤512}` | 200 com o mesmo formato de `GET /setup/pinecone`. Uma chave omitida ou vazia conserva a atual. Variáveis de ambiente têm prioridade. Pelo nome, o backend verifica o mapeamento `text → chunk_text`. Pelo host, verifica o acesso ao índice. Erros 422 `invalid_pinecone_key`, `invalid_pinecone_index` e 502 `pinecone_unavailable`. |
 | GET | /session | — | 200 `SessionState {workspace: string, servers: {nome: nº ferramentas}, warnings: string[], tools: {name, approved, requires_approval}[]}` |
 | POST | /session | `{workspace?: string}`, corpo opcional | 200 `SessionState` (= `start_session`) |
 | POST | /session/conversation | — | 204, nova conversa |
@@ -33,7 +35,8 @@ Substitui a ponte pywebview (`controller/desktop_controller.py`, `AyanApi`). O f
 | POST | /session/turn/cancel | — | 204 |
 | POST | /session/approvals/{id} | `{approved: bool}` | 204, ou 409 `approval_expired` |
 | GET | /events?cursor=N&timeout=S | — | 200 `{events: Event[], next_cursor: int}` long-poll (S 0–25 segundos, aceita decimais, omissão 15) |
-| POST | /attachments | `{name: string ≤255, data: base64}` | 201 `{id: string}` (limite `MAX_ATTACHMENT_DATA_LENGTH`) |
+| POST | /attachments | `{name: string ≤255, data: base64}` | 201 `{id: string}`. Aceita JPG, JPEG, PNG, WebP, PDF, Markdown e TXT. Markdown e TXT devem estar em UTF-8. Limite de 20 MiB por ficheiro antes da codificação. |
+| POST | /attachments/index | `{name: string ≤255, data: base64}` | 200 `{chunks: integer}` com o número de trechos enviados ao Pinecone. Aceita PDF com texto, Markdown ou TXT em UTF-8 de até 20 MiB. Independe da sessão de conversa. Erros 412 `pinecone_setup_required`, 422 `invalid_attachment` ou `document_text_unavailable`, e 502 `pinecone_unavailable`. |
 | GET | /memories | — | 200 `{summary: string \| null, memories: Memory[]}`, `Memory {id: int, content, created_at}` |
 | DELETE | /memories/{id} | — | 200 `Memory` apagada, 404 |
 | GET | /conversations?limit=30&offset=0 | — | 200 `{conversations: {id, title, created_at, updated_at, message_count}[], total}`, mais recente primeiro; `limit` 1..100. Datas ISO 8601 UTC |
@@ -55,7 +58,7 @@ Progresso do turno, para o estado no topo da conversa acompanhar o modelo:
 
 O raciocínio (`thinking` em `SetupStatus`) vem ligado por omissão. Com o Ollama, cada pedido pede para manter o modelo carregado 30 min (`OLLAMA_KEEP_ALIVE`) e o backend pré-carrega o modelo ao arrancar e ao guardar a configuração: carregar a frio custava ~9 s na primeira mensagem.
 
-`user_message {text, attachments: string[]}` traz o texto enviado (sem espaços nas pontas, vazio quando só há fotos) e os nomes das fotos; é emitido antes de `turn_started`. `conversation_reset` é emitido quando o histórico do agente é limpo: `POST /session/conversation` e mudança de pasta em `POST /session`. Assim o cliente reconstrói o chat só com eventos: ao reproduzir desde `cursor=0`, cada `conversation_reset` apaga o que veio antes.
+`user_message {text, attachments: string[]}` traz o texto enviado (sem espaços nas pontas, vazio quando só há anexos) e os nomes dos ficheiros. O evento chega antes de `turn_started`. `conversation_reset` é emitido quando o histórico do agente é limpo: `POST /session/conversation` e mudança de pasta em `POST /session`. Assim o cliente reconstrói o chat só com eventos: ao reproduzir desde `cursor=0`, cada `conversation_reset` apaga o que veio antes.
 
 Conversas guardadas (SQLite local, `ayan.db`):
 - Cada turno com sucesso é guardado; a conversa nasce na primeira mensagem, com o título tirado dela. `conversation_updated {id, title}` sai depois de `assistant_message` (`title` só na primeira vez; senão `null`).

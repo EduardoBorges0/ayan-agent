@@ -1,10 +1,15 @@
 import base64
 import io
+import json
 from unittest.mock import AsyncMock
 
+import httpx
 import pytest
 from PIL import Image
+from pypdf import PdfWriter
+from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 
+from data.gateway import knowledge_gateway, settings_gateway
 from data.gateway.openai_gateway import LLMUnavailableError, OpenAIGateway
 from data.model.agent_model import ModelTurn, ToolCall
 from data.model.mcp_model import McpCallResult, McpConnection, McpToolInfo
@@ -279,3 +284,179 @@ def test_upload_rejects_invalid_images(client, body, code):
 
     assert response.status_code == 422
     assert response.json()["error"]["code"] == code
+
+
+def _pdf_with_text():
+    writer = PdfWriter()
+    page = writer.add_blank_page(width=200, height=200)
+    font = DictionaryObject({
+        NameObject("/Type"): NameObject("/Font"),
+        NameObject("/Subtype"): NameObject("/Type1"),
+        NameObject("/BaseFont"): NameObject("/Helvetica"),
+    })
+    page[NameObject("/Resources")] = DictionaryObject({
+        NameObject("/Font"): DictionaryObject({NameObject("/F1"): font}),
+    })
+    stream = DecodedStreamObject()
+    stream.set_data(b"BT /F1 12 Tf 20 20 Td (Ataque com um dado.) Tj ET")
+    page.replace_contents(stream)
+    output = io.BytesIO()
+    writer.write(output)
+    return output.getvalue()
+
+
+@pytest.fixture
+def pinecone(monkeypatch):
+    requests = []
+    records = {}
+
+    def respond(request):
+        requests.append(request)
+        assert request.headers["Api-Key"] == "test-key"
+        assert request.headers["X-Pinecone-Api-Version"] == "2025-10"
+        if request.url == "https://api.pinecone.io/indexes/manual":
+            return httpx.Response(200, json={
+                "host": "index.svc.pinecone.io",
+                "embed": {"field_map": {"text": "chunk_text"}},
+            })
+        if request.url == "https://index.svc.pinecone.io/describe_index_stats":
+            return httpx.Response(200, json={"namespaces": {}})
+        assert request.url.host == "index.svc.pinecone.io"
+        assert request.url.path.startswith("/records/namespaces/ayan-test/")
+        if request.url.path.endswith("/upsert"):
+            assert request.headers["Content-Type"] == "application/x-ndjson"
+            for line in request.content.splitlines():
+                record = json.loads(line)
+                records[record["_id"]] = record
+            return httpx.Response(201)
+
+        text = json.loads(request.content)["query"]["inputs"]["text"]
+        assert text == "Como funciona o ataque no manual?"
+        hits = [
+            {"_id": identifier, "_score": 0.9, "fields": fields}
+            for identifier, fields in records.items()
+        ]
+        return httpx.Response(200, json={"result": {"hits": hits}})
+
+    client_class = httpx.AsyncClient
+    monkeypatch.setattr(knowledge_gateway, "PINECONE_NAMESPACE", "ayan-test")
+    monkeypatch.setattr(
+        "data.gateway.knowledge_gateway.httpx.AsyncClient",
+        lambda **kwargs: client_class(transport=httpx.MockTransport(respond), **kwargs),
+    )
+    return requests, records
+
+
+@pytest.fixture
+def pinecone_from_env(pinecone, monkeypatch):
+    monkeypatch.setattr(settings_gateway, "PINECONE_API_KEY", "test-key")
+    monkeypatch.setattr(settings_gateway, "PINECONE_INDEX_HOST", "index.svc.pinecone.io")
+    return pinecone
+
+
+@pytest.mark.parametrize("index", ["manual", "https://index.svc.pinecone.io/"])
+def test_save_pinecone_then_index_document_without_a_chat_session(client, pinecone, index, tmp_path):
+    requests, records = pinecone
+    setup = "/api/v1/setup/pinecone"
+    route = "/api/v1/attachments/index"
+    file = {"name": "manual.pdf", "data": base64.b64encode(_pdf_with_text()).decode()}
+    assert client.get(setup).json()["configured"] is False
+    assert client.post(route, json=file).json()["error"]["code"] == "pinecone_setup_required"
+    assert not requests
+
+    saved = client.put(setup, json={"api_key": "test-key", "index": index})
+    assert saved.status_code == 200
+    assert saved.json() == client.get(setup).json() == {
+        "configured": True,
+        "key_configured": True,
+        "key_from_env": False,
+        "index": index,
+        "index_from_env": False,
+    }
+    assert client.put(setup, json={"index": "https://example.org"}).json()["error"]["code"] == "invalid_pinecone_index"
+    assert client.get(setup).json() == saved.json()
+    empty = {"name": "empty.txt", "data": "ICAg"}
+    assert client.post(route, json=empty).json()["error"]["code"] == "document_text_unavailable"
+
+    for _ in range(2):
+        response = client.post(route, json=file)
+        assert response.status_code == 200
+        assert response.json() == {"chunks": 1}
+
+    record, = records.values()
+    assert record["source"] == "manual.pdf"
+    assert record["page"] == 1
+    assert record["chunk_text"] == "Ataque com um dado."
+    assert len(requests) == 3
+    assert not list(tmp_path.glob("attachments-*"))
+
+
+@pytest.mark.parametrize(("suffix", "mode", "location"), [
+    ("md", "prepared_text", {"section": "Combate"}),
+    ("pdf", "extract", {"page": 1}),
+])
+def test_index_uploaded_book_and_search_from_chat(started, openai, pinecone_from_env, suffix, mode, location):
+    requests, records = pinecone_from_env
+    book = _pdf_with_text() if suffix == "pdf" else b"# Combate\n\nAtaque com um dado."
+    filename = f"manual.{suffix}"
+    uploaded = started.post(
+        "/api/v1/attachments", json={"name": filename, "data": base64.b64encode(book).decode()},
+    )
+    assert uploaded.status_code == 201
+    identifier = uploaded.json()["id"]
+
+    def index_turn(messages, instructions, tools, rounds, **_options):
+        assert identifier in messages[-1].content
+        assert "Ataque com um dado." not in messages[-1].content
+        assert "index_knowledge_document" in {tool.name for tool in tools}
+        if rounds:
+            assert "Indexei 1" in rounds[-1].results[0].output
+            return ModelTurn("Manual indexado.")
+        arguments = json.dumps({"attachment_id": identifier, "mode": mode})
+        return ModelTurn("", [ToolCall("index", "index_knowledge_document", arguments)])
+
+    openai.side_effect = index_turn
+    prompt = "Extraia e coloque no Pinecone." if mode == "extract" else "Faça o chunking e envie ao Pinecone."
+    payload = {"text": prompt, "attachment_ids": [identifier]}
+    assert started.post("/api/v1/session/messages", json=payload).status_code == 202
+    _, cursor = collect_until(started, "turn_finished")
+    assert started.post("/api/v1/session/messages", json=payload).status_code == 202
+    _, cursor = collect_until(started, "turn_finished", cursor)
+    record, = records.values()
+    assert len(requests) == 2
+    assert record["source"] == filename
+    assert "Ataque com um dado." in record["chunk_text"]
+    assert {key: record[key] for key in location} == location
+
+    def search_turn(messages, instructions, tools, rounds, **_options):
+        assert "por iniciativa própria" in instructions
+        assert "index_knowledge_document" not in {tool.name for tool in tools}
+        if rounds:
+            assert filename in rounds[-1].results[0].output
+            return ModelTurn(f"Ataque com um dado, segundo {filename}.")
+        arguments = json.dumps({"query": messages[-1].content})
+        return ModelTurn("", [ToolCall("search", "search_knowledge", arguments)])
+
+    openai.side_effect = search_turn
+    assert started.post("/api/v1/session/messages", json={"text": "Como funciona o ataque no manual?"}).status_code == 202
+    events, _ = collect_until(started, "turn_finished", cursor)
+    assert filename in next(event["text"] for event in events if event["event"] == "assistant_message")
+    assert requests[-1].url.path.endswith("/search")
+
+
+def test_chat_saves_a_reference_note_verbatim(started, openai, pinecone_from_env):
+    _, records = pinecone_from_env
+    note = "Itens para a viagem: lanterna, mapa e pilhas."
+    openai.side_effect = [
+        ModelTurn("", [
+            ToolCall("invented", "save_knowledge_note", json.dumps({"text": "Levar um fogão."})),
+            ToolCall("literal", "save_knowledge_note", json.dumps({"text": note})),
+        ]),
+        ModelTurn("Lista guardada."),
+    ]
+    assert started.post("/api/v1/session/messages", json={"text": note}).status_code == 202
+    collect_until(started, "turn_finished")
+    record, = records.values()
+    assert record["chunk_text"] == note
+    assert record["source"] == "Anotação pessoal"
+    assert "trecho literal" in openai.call_args.args[3][-1].results[0].output

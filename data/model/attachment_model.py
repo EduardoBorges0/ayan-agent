@@ -1,3 +1,13 @@
-# Limite local de upload. O servidor outfit valida o seu próprio limite ao ler a foto.
-MAX_PHOTO_BYTES = 20 * 1024 * 1024
-MAX_ATTACHMENT_DATA_LENGTH = 4 * ((MAX_PHOTO_BYTES + 2) // 3)
+from dataclasses import dataclass
+from pathlib import Path
+
+MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024
+MAX_ATTACHMENT_DATA_LENGTH = 4 * ((MAX_ATTACHMENT_BYTES + 2) // 3)
+TEXT_DOCUMENT_SUFFIXES = frozenset({".md", ".txt"})
+DOCUMENT_SUFFIXES = TEXT_DOCUMENT_SUFFIXES | {".pdf"}
+
+
+@dataclass(frozen=True)
+class DocumentAttachment:
+    path: Path
+    name: str

@@ -1,3 +1,4 @@
+import json
 import subprocess
 from unittest.mock import MagicMock
 
@@ -163,6 +164,20 @@ def ollama_http(monkeypatch):
         )
 
     return install
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("context, options", [(16384, {"num_ctx": 16384}), (0, {})])
+async def test_preload_uses_configured_context(ollama_http, monkeypatch, context, options):
+    monkeypatch.setattr("config.connections.ollama_http_connection.AYAN_OLLAMA_NUM_CTX", context)
+
+    def preload(request):
+        assert request.url.path == "/api/generate"
+        assert json.loads(request.content) == {"model": "qwen3.5:4b", "keep_alive": "30m", "options": options}
+        return httpx.Response(200, json={"done": True, "done_reason": "load"})
+
+    ollama_http(preload)
+    await OllamaModelGateway.preload("http://localhost:11434", "qwen3.5:4b", "30m")
 
 
 @pytest.mark.asyncio

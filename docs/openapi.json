@@ -208,6 +208,86 @@
         ]
       }
     },
+    "/api/v1/setup/pinecone": {
+      "get": {
+        "tags": [
+          "setup"
+        ],
+        "summary": "Get Pinecone Setup",
+        "operationId": "get_pinecone_setup_api_v1_setup_pinecone_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PineconeStatus"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "setup"
+        ],
+        "summary": "Save Pinecone Setup",
+        "operationId": "save_pinecone_setup_api_v1_setup_pinecone_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PineconeSetupRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PineconeStatus"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/setup/ollama/status": {
       "post": {
         "tags": [
@@ -774,6 +854,52 @@
         ]
       }
     },
+    "/api/v1/attachments/index": {
+      "post": {
+        "tags": [
+          "attachments"
+        ],
+        "summary": "Index Attachment",
+        "operationId": "index_attachment_api_v1_attachments_index_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AttachmentUpload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AttachmentIndexed"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/memories": {
       "get": {
         "tags": [
@@ -1112,6 +1238,19 @@
           "id"
         ],
         "title": "AttachmentCreated"
+      },
+      "AttachmentIndexed": {
+        "properties": {
+          "chunks": {
+            "type": "integer",
+            "title": "Chunks"
+          }
+        },
+        "type": "object",
+        "required": [
+          "chunks"
+        ],
+        "title": "AttachmentIndexed"
       },
       "AttachmentUpload": {
         "properties": {
@@ -1776,6 +1915,60 @@
           "text"
         ],
         "title": "Personality"
+      },
+      "PineconeSetupRequest": {
+        "properties": {
+          "api_key": {
+            "type": "string",
+            "maxLength": 1024,
+            "title": "Api Key",
+            "default": ""
+          },
+          "index": {
+            "type": "string",
+            "maxLength": 512,
+            "title": "Index"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "index"
+        ],
+        "title": "PineconeSetupRequest"
+      },
+      "PineconeStatus": {
+        "properties": {
+          "configured": {
+            "type": "boolean",
+            "title": "Configured"
+          },
+          "key_configured": {
+            "type": "boolean",
+            "title": "Key Configured"
+          },
+          "key_from_env": {
+            "type": "boolean",
+            "title": "Key From Env"
+          },
+          "index": {
+            "type": "string",
+            "title": "Index"
+          },
+          "index_from_env": {
+            "type": "boolean",
+            "title": "Index From Env"
+          }
+        },
+        "type": "object",
+        "required": [
+          "configured",
+          "key_configured",
+          "key_from_env",
+          "index",
+          "index_from_env"
+        ],
+        "title": "PineconeStatus"
       },
       "Pull": {
         "properties": {

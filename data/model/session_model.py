@@ -52,6 +52,10 @@ class AttachmentCreated(BaseModel):
     id: str
 
 
+class AttachmentIndexed(BaseModel):
+    chunks: int
+
+
 class Event(BaseModel):
     model_config = ConfigDict(extra="allow")
 
