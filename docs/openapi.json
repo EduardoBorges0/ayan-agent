@@ -900,6 +900,117 @@
         ]
       }
     },
+    "/api/v1/attachments/index-path": {
+      "post": {
+        "tags": [
+          "attachments"
+        ],
+        "summary": "Request Attachment Index",
+        "operationId": "request_attachment_index_api_v1_attachments_index_path_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AttachmentPath"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IndexPathApproval"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/attachments/index-path/{approval_id}": {
+      "post": {
+        "tags": [
+          "attachments"
+        ],
+        "summary": "Answer Attachment Index",
+        "operationId": "answer_attachment_index_api_v1_attachments_index_path__approval_id__post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "approval_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Approval Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApprovalAnswer"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/AttachmentIndexed"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Response Answer Attachment Index Api V1 Attachments Index Path  Approval Id  Post"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        }
+      }
+    },
     "/api/v1/memories": {
       "get": {
         "tags": [
@@ -1251,6 +1362,22 @@
           "chunks"
         ],
         "title": "AttachmentIndexed"
+      },
+      "AttachmentPath": {
+        "properties": {
+          "path": {
+            "type": "string",
+            "maxLength": 32767,
+            "minLength": 1,
+            "title": "Path"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "path"
+        ],
+        "title": "AttachmentPath"
       },
       "AttachmentUpload": {
         "properties": {
@@ -1623,6 +1750,24 @@
           "status"
         ],
         "title": "HealthResponse"
+      },
+      "IndexPathApproval": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "path": {
+            "type": "string",
+            "title": "Path"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "path"
+        ],
+        "title": "IndexPathApproval"
       },
       "LocalModel": {
         "properties": {

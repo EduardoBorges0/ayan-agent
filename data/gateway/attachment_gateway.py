@@ -1,7 +1,9 @@
 import base64
 import binascii
 import io
+import os
 from pathlib import Path
+from stat import S_ISREG
 from tempfile import TemporaryDirectory
 from uuid import uuid4
 
@@ -16,6 +18,48 @@ from data.model.attachment_model import (
 from load_env import USER_CONFIG_DIR
 
 _FORMATS = {".jpg": "JPEG", ".jpeg": "JPEG", ".png": "PNG", ".webp": "WEBP"}
+
+
+class LocalDocumentAccessError(ValueError):
+    pass
+
+
+class LocalDocumentUnavailableError(OSError):
+    pass
+
+
+def parse_local_document_path(value: str) -> Path:
+    value = value.strip()
+    if len(value) >= 2 and value[0] == value[-1] == '"':
+        value = value[1:-1]
+    path = Path(value)
+    # Normal UNC paths are supported. Device paths and alternate streams are not files.
+    if (
+        not path.is_absolute()
+        or "\x00" in value
+        or ".." in path.parts
+        or path.anchor.startswith(("\\\\?\\", "\\\\.\\"))
+    ):
+        raise LocalDocumentAccessError()
+    if os.name == "nt":
+        is_reserved = getattr(os.path, "isreserved", None)
+        reserved = is_reserved(value) if is_reserved else path.is_reserved()
+        if reserved or any(":" in part for part in path.parts[1:]):
+            raise LocalDocumentAccessError()
+    if path.suffix.lower() not in DOCUMENT_SUFFIXES:
+        raise ValueError("invalid_attachment")
+    return path
+
+
+def resolve_local_document(path: Path) -> DocumentAttachment:
+    try:
+        resolved = path.resolve(strict=True)
+        is_file = S_ISREG(resolved.stat().st_mode)
+    except (OSError, RuntimeError) as exc:
+        raise LocalDocumentUnavailableError() from exc
+    if not is_file or resolved.suffix.lower() not in DOCUMENT_SUFFIXES:
+        raise ValueError("invalid_attachment")
+    return DocumentAttachment(resolved, path.name)
 
 
 class AttachmentGateway:

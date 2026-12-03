@@ -23,6 +23,7 @@ from data.model.error_model import ErrorResponse
 from load_env import APPROVAL_TIMEOUT_SECONDS, AYAN_API_TOKEN, CORS_ORIGINS, LOG_LEVEL
 from service.credentials_service import CredentialsService
 from service.event_service import EventService
+from service.index_approval_service import IndexApprovalService
 from service.ollama_runtime_service import OllamaRuntimeService
 from service.session_service import SessionService
 from utils.logging_config import configure_logging, request_id_ctx
@@ -39,6 +40,7 @@ async def lifespan(app: FastAPI):
         raise RuntimeError(f"Defina AYAN_API_TOKEN com pelo menos {MIN_API_TOKEN_LENGTH} caracteres.")
     app.state.api_token = AYAN_API_TOKEN
     app.state.events = EventService()
+    app.state.index_approvals = IndexApprovalService()
     app.state.session = SessionService(app.state.events.emit, max(1, APPROVAL_TIMEOUT_SECONDS))
     # Com o Ollama escolhido, arranca-o já em segundo plano: a primeira mensagem não espera por ele.
     boot = asyncio.create_task(_boot_ollama())

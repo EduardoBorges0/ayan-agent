@@ -16,13 +16,19 @@ A chave da OpenAI, o modelo e as chaves opcionais configuram-se pela própria AP
 
 ## Ativar a base de conhecimento
 
-1. [Cria um índice com embeddings integrados no Pinecone](https://docs.pinecone.io/reference/api/2025-10/control-plane/create_for_model). Usa, por exemplo, o modelo `llama-text-embed-v2` e o mapeamento `"field_map": {"text": "chunk_text"}`.
+1. Use um índice Pinecone com embeddings integrados. Para a API de registros, mapeie o texto para `chunk_text`. Para a API de documentos, configure `chunk_text` como um campo de texto com embeddings e armazenamento de texto habilitados. [API de documentos](https://docs.pinecone.io/reference/api/2026-07/data-plane/upsert_documents)
 2. No Ayan, abre **Configuração → Integrações → Pinecone**. Informa a chave de API e o nome ou host do índice. Clica em **Salvar Pinecone**.
-3. Na conversa, clica em **Indexar arquivo** e seleciona um PDF com texto, Markdown ou TXT. O Ayan mostra quantos trechos enviou ao Pinecone. O limite por arquivo é 20 MiB. Usa UTF-8 para Markdown e TXT.
+3. No AYAN para Windows, clique em **+** na conversa, selecione o documento e confirme a leitura no pop-up. Aceita PDF com texto, Markdown e TXT em UTF-8.
 
 O backend guarda a configuração no cofre de credenciais do sistema. Quando definidos, `PINECONE_API_KEY` e `PINECONE_INDEX_HOST` têm prioridade. O namespace padrão é `ayan-knowledge`. Usa `PINECONE_NAMESPACE` para escolher outro.
 
 O Ayan também pode guardar anotações importantes e pesquisar na base quando uma pergunta puder ser respondida por um registo guardado. Para indexar texto vindo de outro extrator, chama `chunk_text(texto, origem)` e passa o resultado a `KnowledgeService.index_chunks` em `service/knowledge_service.py`. Para um PDF digitalizado, prepara primeiro o texto com OCR.
+
+### Indexar um arquivo pelo caminho original
+
+O seletor do AYAN para Windows envia o caminho original. Se o backend rodar em outro computador, escolha um caminho compartilhado que ambos consigam acessar.
+
+Confira o caminho no pop-up e clique em **Permitir**. O backend lê o original e envia os trechos de texto ao Pinecone. Cada pedido de leitura vale para aquele arquivo, pode ser usado uma vez e expira em cinco minutos.
 
 ## Usar a GPU com o Ollama local
 

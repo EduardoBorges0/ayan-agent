@@ -6,6 +6,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from controller.errors import ApiError
 from service.event_service import EventService
+from service.index_approval_service import IndexApprovalService
 from service.session_service import SessionService
 
 _bearer = HTTPBearer(auto_error=False)
@@ -27,5 +28,10 @@ def _events(request: Request) -> EventService:
     return request.app.state.events
 
 
+def _index_approvals(request: Request) -> IndexApprovalService:
+    return request.app.state.index_approvals
+
+
 Session = Annotated[SessionService, Depends(_session)]
 Events = Annotated[EventService, Depends(_events)]
+IndexApprovals = Annotated[IndexApprovalService, Depends(_index_approvals)]

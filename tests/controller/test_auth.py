@@ -12,7 +12,7 @@ PROTECTED = sorted(
 
 
 def test_protected_route_list_covers_the_contract():
-    assert len(PROTECTED) == 27
+    assert len(PROTECTED) == 29
     assert all(path.startswith("/api/v1/") for _, path in PROTECTED)
 
 

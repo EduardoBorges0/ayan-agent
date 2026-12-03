@@ -1,7 +1,8 @@
+import asyncio
 import base64
 import io
 import json
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import httpx
 import pytest
@@ -14,6 +15,7 @@ from data.gateway.openai_gateway import LLMUnavailableError, OpenAIGateway
 from data.model.agent_model import ModelTurn, ToolCall
 from data.model.mcp_model import McpCallResult, McpConnection, McpToolInfo
 from service.agent.mcp_tools import _to_agent_tool
+from service import knowledge_service
 
 
 @pytest.fixture
@@ -306,15 +308,26 @@ def _pdf_with_text():
 
 
 @pytest.fixture
-def pinecone(monkeypatch):
+def pinecone_protocol(request):
+    return getattr(request, "param", "records")
+
+
+@pytest.fixture
+def pinecone(monkeypatch, pinecone_protocol):
     requests = []
     records = {}
 
     def respond(request):
         requests.append(request)
         assert request.headers["Api-Key"] == "test-key"
-        assert request.headers["X-Pinecone-Api-Version"] == "2025-10"
+        api_version = request.headers["X-Pinecone-Api-Version"]
         if request.url == "https://api.pinecone.io/indexes/manual":
+            if pinecone_protocol == "documents":
+                schema = {"fields": {"chunk_text": {"embed": {"model": "llama-text-embed-v2"}}}}
+                return httpx.Response(200, json={
+                    "host": "index.svc.pinecone.io",
+                    **({"schema": schema} if api_version == "2026-07" else {}),
+                })
             return httpx.Response(200, json={
                 "host": "index.svc.pinecone.io",
                 "embed": {"field_map": {"text": "chunk_text"}},
@@ -322,6 +335,27 @@ def pinecone(monkeypatch):
         if request.url == "https://index.svc.pinecone.io/describe_index_stats":
             return httpx.Response(200, json={"namespaces": {}})
         assert request.url.host == "index.svc.pinecone.io"
+        if pinecone_protocol == "documents":
+            if request.url.path.startswith("/records/namespaces/ayan-test/"):
+                assert api_version == "2025-10"
+                return httpx.Response(400, json={
+                    "error": {"code": "INVALID_ARGUMENT", "message": "This index has a document schema, use the documents API."},
+                })
+            assert api_version == "2026-07"
+            assert request.url.path.startswith("/namespaces/ayan-test/documents/")
+            body = json.loads(request.content)
+            if request.url.path.endswith("/upsert"):
+                assert request.headers["Content-Type"] == "application/json"
+                for record in body["documents"]:
+                    records[record["_id"]] = record
+                return httpx.Response(202, json={"upserted_count": len(body["documents"])})
+            assert body["score_by"] == [{
+                "type": "embed", "fields": ["chunk_text"], "query": "Como funciona o ataque no manual?",
+            }]
+            assert body["include_fields"] == ["chunk_text", "source", "page", "section"]
+            return httpx.Response(200, json={"matches": [{"_score": 0.9, **record} for record in records.values()]})
+
+        assert api_version == "2025-10"
         assert request.url.path.startswith("/records/namespaces/ayan-test/")
         if request.url.path.endswith("/upsert"):
             assert request.headers["Content-Type"] == "application/x-ndjson"
@@ -330,10 +364,11 @@ def pinecone(monkeypatch):
                 records[record["_id"]] = record
             return httpx.Response(201)
 
-        text = json.loads(request.content)["query"]["inputs"]["text"]
+        body = json.loads(request.content)
+        text = body["query"]["inputs"]["text"]
         assert text == "Como funciona o ataque no manual?"
         hits = [
-            {"_id": identifier, "_score": 0.9, "fields": fields}
+            {"_id": identifier, "_score": 0.9, "fields": {key: fields[key] for key in body["fields"] if key in fields}}
             for identifier, fields in records.items()
         ]
         return httpx.Response(200, json={"result": {"hits": hits}})
@@ -389,6 +424,115 @@ def test_save_pinecone_then_index_document_without_a_chat_session(client, pineco
     assert record["chunk_text"] == "Ataque com um dado."
     assert len(requests) == 3
     assert not list(tmp_path.glob("attachments-*"))
+
+
+_INDEX_PATH = "/api/v1/attachments/index-path"
+
+
+@pytest.mark.parametrize("pinecone_protocol", ["records", "documents"], indirect=True)
+@pytest.mark.parametrize(("suffix", "metadata"), [
+    (".PDF", {"page": 1}),
+    (".MD", {"section": "Combate"}),
+    (".TXT", {}),
+])
+def test_index_and_search_supported_formats(client, pinecone, tmp_path, suffix, metadata):
+    _, records = pinecone
+    original = tmp_path / f"Manual de teste{suffix}"
+    if suffix == ".PDF":
+        original.write_bytes(_pdf_with_text())
+    else:
+        original.write_text(
+            "# Combate\n\nAtaque com um dado." if suffix == ".MD" else "Ataque com um dado.",
+            encoding="utf-8-sig",
+        )
+    assert client.put("/api/v1/setup/pinecone", json={"api_key": "test-key", "index": "manual"}).status_code == 200
+
+    pending = client.post(_INDEX_PATH, json={"path": f'"{original}"'})
+    assert pending.status_code == 201
+    approval = pending.json()
+    assert approval["path"] == str(original)
+    result = client.post(f"{_INDEX_PATH}/{approval['id']}", json={"approved": True})
+    assert result.status_code == 200
+    assert result.json() == {"chunks": 1}
+
+    record, = records.values()
+    assert record["source"] == original.name
+    assert "Ataque com um dado." in record["chunk_text"]
+    for field, value in metadata.items():
+        assert record[field] == value
+    matches = asyncio.run(knowledge_gateway.KnowledgeGateway.search("Como funciona o ataque no manual?"))
+    assert matches == [{"score": 0.9, **{field: value for field, value in record.items() if field != "_id"}}]
+
+
+def test_index_path_reads_a_large_original_only_after_approval(client, pinecone_from_env, tmp_path, monkeypatch):
+    requests, records = pinecone_from_env
+    original = tmp_path / "Livro do jogador.pdf"
+    pdf = _pdf_with_text()
+    with original.open("wb") as file:
+        file.write(pdf)
+        # The final footer still points to the cross-reference table in the original PDF.
+        file.seek(21 * 1024 * 1024)
+        file.write(pdf[pdf.rindex(b"startxref"):])
+
+    opened = []
+    resolve = knowledge_service.resolve_local_document
+
+    def observe_open(path):
+        opened.append(path)
+        return resolve(path)
+
+    monkeypatch.setattr(knowledge_service, "resolve_local_document", observe_open)
+    pending = client.post(_INDEX_PATH, json={"path": original.as_posix()})
+    assert pending.status_code == 201
+    approval = pending.json()
+    assert approval["path"] == str(original)
+    assert not opened and not requests
+
+    decision_path = f"{_INDEX_PATH}/{approval['id']}"
+    result = client.post(decision_path, json={"approved": True})
+    assert result.status_code == 200
+    assert result.json() == {"chunks": 1}
+    assert client.post(decision_path, json={"approved": True}).status_code == 409
+
+    record, = records.values()
+    assert record["source"] == original.name
+    assert record["chunk_text"] == "Ataque com um dado."
+    assert record["page"] == 1
+    assert opened == [original]
+    assert len(requests) == 1
+    assert not list(tmp_path.glob("attachments-*"))
+
+
+def test_refusal_and_expiration_never_open_the_original(client, pinecone_from_env, tmp_path, monkeypatch):
+    requests, _ = pinecone_from_env
+    original = tmp_path / "privado.txt"
+    original.write_text("Trecho privado.", encoding="utf-8")
+    monkeypatch.setattr("service.knowledge_service.resolve_local_document", Mock(
+        side_effect=AssertionError("Uma leitura precisa de permissão ativa."),
+    ))
+    now = 0
+    monkeypatch.setattr("service.index_approval_service.monotonic", lambda: now)
+
+    first = client.post(_INDEX_PATH, json={"path": str(original)}).json()
+    rejected = f"{_INDEX_PATH}/{first['id']}"
+    refusal = client.post(rejected, json={"approved": False})
+    assert refusal.status_code == 200 and refusal.json() is None
+    assert client.post(rejected, json={"approved": True}).status_code == 409
+
+    second = client.post(_INDEX_PATH, json={"path": str(original)}).json()
+    now = 301
+    assert client.post(f"{_INDEX_PATH}/{second['id']}", json={"approved": True}).status_code == 409
+    assert not requests
+
+
+def test_path_validation_and_missing_file(client, pinecone_from_env, tmp_path):
+    assert client.post(_INDEX_PATH, json={"path": "livro.pdf"}).status_code == 422
+    assert client.post(_INDEX_PATH, json={"path": str(tmp_path / "filme.mp4")}).status_code == 422
+    pending = client.post(_INDEX_PATH, json={"path": str(tmp_path / "ausente.pdf")})
+    assert pending.status_code == 201
+    response = client.post(f"{_INDEX_PATH}/{pending.json()['id']}", json={"approved": True})
+    assert response.status_code == 404
+    assert response.json()["error"]["code"] == "local_document_unavailable"
 
 
 @pytest.mark.parametrize(("suffix", "mode", "location"), [

@@ -2,11 +2,15 @@ import asyncio
 import hashlib
 import json
 import re
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from itertools import chain
 from pathlib import Path
 
-from data.gateway.attachment_gateway import AttachmentGateway
+from data.gateway.attachment_gateway import (
+    AttachmentGateway,
+    LocalDocumentUnavailableError,
+    resolve_local_document,
+)
 from data.gateway.knowledge_gateway import KnowledgeGateway, KnowledgeGatewayError
 from data.model.attachment_model import DOCUMENT_SUFFIXES, DocumentAttachment
 from data.model.knowledge_model import KnowledgeChunk, TextSection
@@ -96,8 +100,25 @@ class KnowledgeService:
             finally:
                 attachments.close()
 
+        return await KnowledgeService._index_prepared(prepare)
+
+    @staticmethod
+    async def index_path(path: Path) -> dict:
+        if not KnowledgeGateway.configured():
+            return {"success": False, "error": "pinecone_setup_required"}
+
+        def prepare() -> list[KnowledgeChunk]:
+            attachment = resolve_local_document(path)
+            return KnowledgeService._document_chunks(attachment)
+
+        return await KnowledgeService._index_prepared(prepare)
+
+    @staticmethod
+    async def _index_prepared(prepare: Callable[[], list[KnowledgeChunk]]) -> dict:
         try:
             chunks = await asyncio.to_thread(prepare)
+        except LocalDocumentUnavailableError:
+            return {"success": False, "error": "local_document_unavailable"}
         except DocumentTextError:
             return {"success": False, "error": "document_text_unavailable"}
         except ValueError:

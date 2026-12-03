@@ -56,6 +56,17 @@ class AttachmentIndexed(BaseModel):
     chunks: int
 
 
+class AttachmentPath(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    path: Annotated[str, Field(min_length=1, max_length=32767)]
+
+
+class IndexPathApproval(BaseModel):
+    id: str
+    path: str
+
+
 class Event(BaseModel):
     model_config = ConfigDict(extra="allow")
 
