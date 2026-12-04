@@ -63,3 +63,15 @@ class PineconeSetupRequest(BaseModel):
 
     api_key: Annotated[str, StringConstraints(strip_whitespace=True, max_length=1024)] = ""
     index: UrlValue
+
+
+class AzureDocumentStatus(BaseModel):
+    configured: bool
+    endpoint: str
+
+
+class AzureDocumentSetupRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    endpoint: UrlValue
+    api_key: SetupValue = ""

@@ -6,13 +6,13 @@ from app_router import app
 PROTECTED = sorted(
     (method.upper(), path.replace("{approval_id}", "abc").replace("{memory_id}", "1").replace("{conversation_id}", "1"))
     for path, operations in app.openapi()["paths"].items()
-    if path != "/api/v1/health"
+    if path not in {"/api/v1/health", "/api/v1/documents/download/{ticket}"}
     for method in operations
 )
 
 
 def test_protected_route_list_covers_the_contract():
-    assert len(PROTECTED) == 29
+    assert len(PROTECTED) == 32
     assert all(path.startswith("/api/v1/") for _, path in PROTECTED)
 
 

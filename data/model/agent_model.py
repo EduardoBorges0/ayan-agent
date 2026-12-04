@@ -60,6 +60,7 @@ class ToolContext:
     approved_tools: set[str] = field(default_factory=set)
     documents: dict[str, DocumentAttachment] = field(default_factory=dict)
     user_text: str = ""
+    recent_pdf_documents: dict[str, DocumentAttachment] = field(default_factory=dict)
 
     async def request_approval(self, description: str) -> bool:
         decision = self.confirm(description)

@@ -288,6 +288,86 @@
         ]
       }
     },
+    "/api/v1/setup/azure-document": {
+      "get": {
+        "tags": [
+          "setup"
+        ],
+        "summary": "Get Azure Document Setup",
+        "operationId": "get_azure_document_setup_api_v1_setup_azure_document_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AzureDocumentStatus"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "setup"
+        ],
+        "summary": "Save Azure Document Setup",
+        "operationId": "save_azure_document_setup_api_v1_setup_azure_document_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AzureDocumentSetupRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AzureDocumentStatus"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/setup/ollama/status": {
       "post": {
         "tags": [
@@ -1011,6 +1091,87 @@
         }
       }
     },
+    "/api/v1/documents/download": {
+      "post": {
+        "tags": [
+          "documents"
+        ],
+        "summary": "Prepare Download",
+        "operationId": "prepare_download_api_v1_documents_download_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DownloadRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DownloadTicket"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/documents/download/{ticket}": {
+      "get": {
+        "tags": [
+          "documents"
+        ],
+        "summary": "Download",
+        "operationId": "download_api_v1_documents_download__ticket__get",
+        "parameters": [
+          {
+            "name": "ticket",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Ticket"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        }
+      }
+    },
     "/api/v1/memories": {
       "get": {
         "tags": [
@@ -1399,6 +1560,45 @@
         ],
         "title": "AttachmentUpload"
       },
+      "AzureDocumentSetupRequest": {
+        "properties": {
+          "endpoint": {
+            "type": "string",
+            "maxLength": 512,
+            "title": "Endpoint"
+          },
+          "api_key": {
+            "type": "string",
+            "maxLength": 2048,
+            "title": "Api Key",
+            "default": ""
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "endpoint"
+        ],
+        "title": "AzureDocumentSetupRequest"
+      },
+      "AzureDocumentStatus": {
+        "properties": {
+          "configured": {
+            "type": "boolean",
+            "title": "Configured"
+          },
+          "endpoint": {
+            "type": "string",
+            "title": "Endpoint"
+          }
+        },
+        "type": "object",
+        "required": [
+          "configured",
+          "endpoint"
+        ],
+        "title": "AzureDocumentStatus"
+      },
       "CatalogRequest": {
         "properties": {
           "ollama_url": {
@@ -1525,6 +1725,34 @@
           "total"
         ],
         "title": "ConversationList"
+      },
+      "DownloadRequest": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "maxLength": 240,
+            "minLength": 1,
+            "title": "File"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file"
+        ],
+        "title": "DownloadRequest"
+      },
+      "DownloadTicket": {
+        "properties": {
+          "ticket": {
+            "type": "string",
+            "title": "Ticket"
+          }
+        },
+        "type": "object",
+        "required": [
+          "ticket"
+        ],
+        "title": "DownloadTicket"
       },
       "ErrorDetail": {
         "properties": {

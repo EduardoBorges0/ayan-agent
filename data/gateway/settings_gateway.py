@@ -21,6 +21,30 @@ _TMDB_KEYRING_USERNAME = "tmdb_api_key"
 _LASTFM_KEYRING_USERNAME = "lastfm_api_key"
 _SERPAPI_KEYRING_USERNAME = "serpapi_api_key"
 _PINECONE_KEYRING_USERNAME = "pinecone_settings"
+_AZURE_DOCUMENT_KEYRING_USERNAME = "azure_document_settings"
+
+
+def get_azure_document_settings() -> tuple[str, str]:
+    try:
+        stored = keyring.get_password(_KEYRING_SERVICE, _AZURE_DOCUMENT_KEYRING_USERNAME)
+    except NoKeyringError:
+        return "", ""
+    if not stored:
+        return "", ""
+    config = json.loads(stored)
+    return config["endpoint"], config["api_key"]
+
+
+def save_azure_document_settings(endpoint: str, api_key: str) -> None:
+    if endpoint:
+        keyring.set_password(_KEYRING_SERVICE, _AZURE_DOCUMENT_KEYRING_USERNAME, json.dumps({
+            "endpoint": endpoint, "api_key": api_key,
+        }))
+    else:
+        try:
+            keyring.delete_password(_KEYRING_SERVICE, _AZURE_DOCUMENT_KEYRING_USERNAME)
+        except PasswordDeleteError:
+            pass
 
 
 def pinecone_settings_from_env() -> tuple[bool, bool]:

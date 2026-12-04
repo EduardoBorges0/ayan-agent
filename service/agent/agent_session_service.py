@@ -24,6 +24,7 @@ class AgentSessionService:
         self.context = context
         self._history: list[ChatMessage] = []
         self._summary: str | None = None
+        self._recent_pdfs: dict[str, DocumentAttachment] = {}
         # Conversa guardada a que este histórico pertence (None até à primeira mensagem ser guardada).
         self.conversation_id: int | None = None
 
@@ -41,11 +42,13 @@ class AgentSessionService:
 
     def new_conversation(self) -> None:
         self._history.clear()
+        self._recent_pdfs.clear()
         self._summary = None
         self.conversation_id = None
 
     def load(self, conversation: StoredConversation) -> None:
         """Retoma uma conversa guardada: o modelo volta a ver o histórico e o resumo."""
+        self._recent_pdfs.clear()
         self._history = [
             ChatMessage.model_construct(role=message.role, content=message.content)
             for message in conversation.messages
@@ -72,6 +75,9 @@ class AgentSessionService:
             paths = "\n".join(f"Foto anexada: {path}" for path in photos)
             message = message.model_copy(update={"content": f"{text}\n\n{paths}"})
         if documents:
+            self._recent_pdfs = {
+                identifier: item for identifier, item in documents.items() if item.path.suffix.lower() == ".pdf"
+            }
             document_names = json.dumps(
                 {identifier: item.name for identifier, item in documents.items()}, ensure_ascii=False
             )
@@ -102,9 +108,11 @@ class AgentSessionService:
             if progress is not None:
                 progress(event, **data)
 
-        options = {"progress": track} if progress is not None else {}
+        options = {"progress": track} if progress is not None or documents or self._recent_pdfs else {}
         user_text, attachments = shown if shown is not None else (text, [])
-        context = replace(self.context, documents=documents or {}, user_text=user_text)
+        context = replace(
+            self.context, documents=documents or {}, user_text=user_text, recent_pdf_documents=self._recent_pdfs
+        )
         result = await AgentService.reply(
             history[-MAX_HISTORY_MESSAGES:], context, conversation_summary=summary, **options
         )

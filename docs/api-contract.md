@@ -5,7 +5,7 @@ Substitui a ponte pywebview (`controller/desktop_controller.py`, `AyanApi`). O f
 ## Regras gerais
 
 - Prefixo `/api/v1`. JSON UTF-8.
-- Autenticação: `Authorization: Bearer <AYAN_API_TOKEN>` em todas as rotas exceto `GET /api/v1/health`. Token vem do env `AYAN_API_TOKEN` (mínimo 32 caracteres). Sem token configurado o servidor não arranca. Comparação em tempo constante.
+- As rotas exigem `Authorization: Bearer <AYAN_API_TOKEN>`, com exceção de `GET /api/v1/health` e do download, que exige um código temporário de uso único. O servidor exige `AYAN_API_TOKEN` de pelo menos 32 caracteres e faz a comparação em tempo constante.
 - Bind por omissão `127.0.0.1:8000`. Expor na rede (para o telemóvel) é decisão explícita de quem faz deploy: o agente executa PowerShell e MCP no host do backend.
 - Erro: `{"error": {"code": "<código>", "message": "<texto pt>", "provider"?: "tmdb"|"lastfm"|"serpapi"}}`. `provider` só aparece nos erros de `PUT /setup` causados por uma chave opcional. Os códigos são as strings que os serviços já devolvem (`session_busy`, `setup_required`, `turn_in_progress`, `invalid_attachment`, `approval_expired`, `invalid_workspace`, `invalid_model`, `model_required`, `invalid_input`, `unauthorized`, ...). Nunca devolver o input nem segredos no erro.
 - Mapa de estados: 401 `unauthorized`; 404 `memory_not_found`, `conversation_not_found`; 409 `session_busy`, `turn_in_progress`, `approval_expired`; 412 `setup_required`, `ollama_not_installed`; 422 validação (`invalid_input`, `invalid_message`, `invalid_attachment`, `invalid_workspace`, `invalid_model`, `invalid_key`, `invalid_ollama_url`, `model_not_offered`, `model_required`, `empty_personality`, `personality_too_long`, `last_message_not_from_user`); 502 provedor externo (`llm_auth_failed`, `llm_unavailable`, `ollama_unavailable`, `ollama_start_failed`, `empty_reply`, `tmdb_unavailable`, `lastfm_unavailable`, `serpapi_unavailable`); 500 `unexpected_error`, `personality_unreadable`, `personality_not_saved`.
@@ -27,6 +27,8 @@ Substitui a ponte pywebview (`controller/desktop_controller.py`, `AyanApi`). O f
 | POST | /setup/ollama/pulls | `{model, ollama_url?}`; `model` só aceita `[a-z0-9._-]` (com `:tag`) | 202 `Pull {model, status: "downloading" ou "done" ou "error", completed, total, error}`. Só modelos da lista de recomendações (422 `model_not_offered`). Pedir o mesmo modelo durante o download devolve o progresso atual, não arranca outro |
 | GET | /setup/ollama/pulls | — | 200 `{pulls: Pull[]}`, para acompanhar o progresso (a app consulta a cada segundo enquanto há downloads) |
 | GET | /setup/pinecone | — | 200 `{configured, key_configured, key_from_env, index, index_from_env}`. O campo `index` contém o nome ou host. A chave nunca aparece na resposta. |
+| GET | /setup/azure-document | — | 200 `{configured, endpoint}`. A chave fica no cofre de credenciais do backend. |
+| PUT | /setup/azure-document | `{endpoint, api_key?}` | 200 com o status. Endpoint inválido ou ausência de chave ao configurar um recurso devolve 422. Campos vazios desativam a integração. Salvar não executa OCR. |
 | PUT | /setup/pinecone | `{api_key?: string ≤1024, index: string ≤512}` | 200 com o mesmo formato de `GET /setup/pinecone`. Uma chave omitida ou vazia conserva a atual. Variáveis de ambiente têm prioridade. Pelo nome, o backend verifica o mapeamento `text → chunk_text`. Pelo host, verifica o acesso ao índice. Erros 422 `invalid_pinecone_key`, `invalid_pinecone_index` e 502 `pinecone_unavailable`. |
 | GET | /session | — | 200 `SessionState {workspace: string, servers: {nome: nº ferramentas}, warnings: string[], tools: {name, approved, requires_approval}[]}` |
 | POST | /session | `{workspace?: string}`, corpo opcional | 200 `SessionState` (= `start_session`) |
@@ -36,6 +38,8 @@ Substitui a ponte pywebview (`controller/desktop_controller.py`, `AyanApi`). O f
 | POST | /session/approvals/{id} | `{approved: bool}` | 204, ou 409 `approval_expired` |
 | GET | /events?cursor=N&timeout=S | — | 200 `{events: Event[], next_cursor: int}` long-poll (S 0–25 segundos, aceita decimais, omissão 15) |
 | POST | /attachments | `{name: string ≤255, data: base64}` | 201 `{id: string}`. Aceita JPG, JPEG, PNG, WebP, PDF, Markdown e TXT. Markdown e TXT devem estar em UTF-8. Limite de 20 MiB por ficheiro antes da codificação. |
+| POST | /documents/download | `{file: string}` | 200 `{ticket}` para um Markdown exportado, com validade de 60 segundos e um único uso. |
+| GET | /documents/download/{ticket} | — | 200 com o Markdown e o cabeçalho de download. Código inválido, expirado, já usado ou arquivo ausente devolve 404. |
 | POST | /attachments/index | `{name: string ≤255, data: base64}` | 200 `{chunks: integer}` com o número de trechos enviados ao Pinecone. Aceita PDF com texto, Markdown ou TXT em UTF-8 de até 20 MiB. Independe da sessão de conversa. Erros 412 `pinecone_setup_required`, 422 `invalid_attachment` ou `document_text_unavailable`, e 502 `pinecone_unavailable`. |
 | POST | /attachments/index-path | `{path: string}` | 201 `{id: string, path: string}`. Cria o pedido de confirmação de leitura para um caminho absoluto no computador do backend. O pedido expira em cinco minutos. Erros 422 `invalid_local_document_path` ou `invalid_attachment`, e 429 `index_approvals_busy`. |
 | POST | /attachments/index-path/{approval_id} | `{approved: boolean}` | 200 `{chunks: integer}` após indexar ou `null` na recusa. Consome o pedido uma vez. Com a aprovação, lê o original de PDF, Markdown ou TXT. Erros 404 `local_document_unavailable`, 409 `approval_expired`, 412 `pinecone_setup_required`, 422 `invalid_attachment` ou `document_text_unavailable`, e 502 `pinecone_unavailable`. |
@@ -52,6 +56,8 @@ Substitui a ponte pywebview (`controller/desktop_controller.py`, `AyanApi`). O f
 Cada evento: `{seq: int, version: 1, event: <nome>, ...dados}`. O servidor guarda os últimos 2000 num buffer com `seq` crescente. `GET /events?cursor=N` devolve os de `seq > N` e espera até `timeout` se não houver nenhum. Vários clientes leem sem se roubarem eventos. `cursor` antigo demais devolve o que ainda existe e `next_cursor` atual. `cursor` maior que o último `seq` (o servidor reiniciou) conta como `0`. No arranque o cliente usa `cursor=0`.
 
 Nomes existentes (mesmos dados que hoje): `session_state_changed {workspace, servers, warnings, tools}`, `turn_started`, `tool_started {id, name, server}`, `tool_finished {id, name, server, status}`, `approval_requested {id, prompt, arguments}`, `approval_closed {id}`, `display_block {text, kind, ...}`, `assistant_message {text}`, `turn_failed {error}`, `turn_cancelled`, `turn_finished`.
+
+O bloco `display_block {kind: "document_export", text, file, filename}` inclui o identificador relativo para solicitar o download do Markdown.
 
 Progresso do turno, para o estado no topo da conversa acompanhar o modelo:
 - `agent_phase {phase}`: `thinking` (a ler a mensagem, a cada turno), `reasoning` (a raciocinar), `writing` (a escrever a resposta), `analyzing` (a ler os resultados das ferramentas). Só sai quando a fase muda. Ferramentas e aprovações continuam a ter os seus eventos.

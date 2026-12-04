@@ -20,7 +20,7 @@ def read_prepared_text(path: Path) -> str:
         raise DocumentTextError("Não consegui ler o ficheiro como texto UTF-8.") from exc
 
 
-def extract_document_text(path: Path) -> list[TextSection]:
+def extract_document_text(path: Path, *, first_page: int = 1, last_page: int | None = None) -> list[TextSection]:
     if path.suffix.lower() != ".pdf":
         return [TextSection(read_prepared_text(path))]
     try:
@@ -29,12 +29,12 @@ def extract_document_text(path: Path) -> list[TextSection]:
             if reader.is_encrypted:
                 raise DocumentTextError("O PDF está protegido por palavra-passe.")
             pages = [
-                TextSection(page.extract_text(), page=number)
-                for number, page in enumerate(reader.pages, start=1)
+                TextSection(reader.pages[number - 1].extract_text(), page=number)
+                for number in range(first_page, (last_page or len(reader.pages)) + 1)
             ]
     except DocumentTextError:
         raise
-    except (OSError, PyPdfError, ValueError, RecursionError) as exc:
+    except (OSError, PyPdfError, ValueError, IndexError, RecursionError) as exc:
         raise DocumentTextError("Não consegui extrair o texto do PDF.") from exc
 
     if not any(page.text.strip() for page in pages):

@@ -69,6 +69,90 @@ def png_payload() -> str:
     return base64.b64encode(image.getvalue()).decode("ascii")
 
 
+@pytest.mark.parametrize("method", ["local", "azure", "refused", "unrequested"])
+def test_pdf_extraction_saves_and_serves_markdown(started, openai, monkeypatch, tmp_path, method):
+    export_root = tmp_path / "AyanDocumentos"
+    monkeypatch.setattr("data.gateway.document_export_gateway.export_directory", lambda: export_root)
+    endpoint = "https://test-ayan.cognitiveservices.azure.com"
+    settings = started.put("/api/v1/setup/azure-document", json={"endpoint": endpoint, "api_key": "secret"})
+    assert settings.json() == {"configured": True, "endpoint": endpoint}
+    assert started.get("/api/v1/setup/azure-document").json() == settings.json()
+
+    azure_requests = []
+
+    def azure_response(request):
+        azure_requests.append(request)
+        assert request.headers["Ocp-Apim-Subscription-Key"] == "secret"
+        assert request.url.params["api-version"] == "2024-11-30"
+        if request.method == "POST":
+            assert request.content.startswith(b"%PDF")
+            assert request.url.params["pages"] == "1"
+            result_url = f"{endpoint}/documentintelligence/documentModels/prebuilt-read/analyzeResults/test-id"
+            return httpx.Response(202, headers={"Operation-Location": result_url})
+        return httpx.Response(200, json={
+            "status": "succeeded",
+            "analyzeResult": {"pages": [{"pageNumber": 1, "lines": [{"content": "Texto reconhecido"}]}]},
+        })
+
+    http_client = httpx.AsyncClient
+    monkeypatch.setattr(
+        "data.gateway.azure_document_gateway.httpx.AsyncClient",
+        lambda **kwargs: http_client(transport=httpx.MockTransport(azure_response), **kwargs),
+    )
+    pdf = started.post("/api/v1/attachments", json={
+        "name": "Relatório.pdf", "data": base64.b64encode(_pdf_with_text()).decode("ascii"),
+    })
+    assert pdf.status_code == 201
+    identifier = pdf.json()["id"]
+    args = json.dumps({"attachment_id": identifier, "method": "local" if method == "local" else "azure"})
+    cursor = 0
+    if method == "azure":
+        openai.side_effect = [ModelTurn("Posso extrair localmente ou usar Azure.")]
+        assert started.post("/api/v1/session/messages", json={
+            "text": "Quais são as opções?", "attachment_ids": [identifier],
+        }).status_code == 202
+        _, cursor = collect_until(started, "turn_finished")
+    openai.side_effect = [
+        ModelTurn("", [ToolCall("pdf", "extract_pdf_markdown", args)]), ModelTurn("Pronto."),
+    ]
+    assert started.post("/api/v1/session/messages", json={
+        "text": "Use Azure" if method in {"azure", "refused"} else "Extraia o texto",
+        "attachment_ids": [] if method == "azure" else [identifier],
+    }).status_code == 202
+    prior_events = []
+    if method in {"azure", "refused"}:
+        prior_events, cursor = collect_until(started, "approval_requested", cursor)
+        approval = prior_events[-1]
+        assert "Relatório.pdf" in approval["arguments"]
+        assert "pode cobrar" in approval["arguments"]
+        assert azure_requests == []
+        assert started.post(
+            f"/api/v1/session/approvals/{approval['id']}", json={"approved": method == "azure"},
+        ).status_code == 204
+    events, _ = collect_until(started, "turn_finished", cursor)
+    blocks = [event for event in prior_events + events if event["event"] == "display_block"]
+    if method in {"refused", "unrequested"}:
+        assert azure_requests == []
+        assert blocks == []
+        assert not export_root.exists()
+        return
+
+    assert len(azure_requests) == (2 if method == "azure" else 0)
+    block, = blocks
+    assert block["kind"] == "document_export"
+    assert block["file"] == "Relatório/Relatório.md"
+    markdown = (export_root / block["file"]).read_text(encoding="utf-8")
+    assert "## Página 1" in markdown
+    assert ("Texto reconhecido" if method == "azure" else "Ataque com um dado.") in markdown
+    response = started.post("/api/v1/documents/download", json={"file": block["file"]})
+    url = f"/api/v1/documents/download/{response.json()['ticket']}"
+    del started.headers["Authorization"]
+    download = started.get(url)
+    assert download.text == markdown
+    assert download.headers["content-disposition"].startswith("attachment;")
+    assert started.get(url).status_code == 404
+
+
 def test_start_session_requires_setup_first(client, tmp_path):
     response = client.post("/api/v1/session", json={"workspace": str(tmp_path)})
 

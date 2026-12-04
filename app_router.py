@@ -11,6 +11,7 @@ from controller.attachment_controller import router as attachment_router
 from controller.chat_controller import router as chat_router
 from controller.conversation_controller import router as conversation_router
 from controller.dependencies import require_token
+from controller.document_download_controller import router as document_download_router
 from controller.errors import ApiError, error_response, handle_api_error, handle_validation_error
 from controller.event_controller import router as event_router
 from controller.health_controller import router as health_router
@@ -96,6 +97,7 @@ api_router.include_router(router=ollama_router, prefix="/setup/ollama", tags=["s
 api_router.include_router(router=session_router, prefix="/session", tags=["session"], dependencies=protected)
 api_router.include_router(router=event_router, prefix="/events", tags=["events"], dependencies=protected)
 api_router.include_router(router=attachment_router, prefix="/attachments", tags=["attachments"], dependencies=protected)
+api_router.include_router(router=document_download_router, prefix="/documents", tags=["documents"])
 api_router.include_router(router=memory_router, prefix="/memories", tags=["memories"], dependencies=protected)
 api_router.include_router(
     router=conversation_router, prefix="/conversations", tags=["conversations"], dependencies=protected

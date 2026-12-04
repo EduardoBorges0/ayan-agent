@@ -2,6 +2,7 @@ import asyncio
 from urllib.parse import urlsplit
 
 from data.gateway import settings_gateway
+from data.gateway.azure_document_gateway import normalize_endpoint
 from data.gateway.knowledge_gateway import (
     InvalidPineconeIndex,
     InvalidPineconeKey,
@@ -31,6 +32,28 @@ def normalize_ollama_url(url: str) -> str | None:
 
 
 class SetupService:
+    @staticmethod
+    def azure_document_status() -> dict:
+        endpoint, key = settings_gateway.get_azure_document_settings()
+        return {"configured": bool(endpoint and key), "endpoint": endpoint}
+
+    @staticmethod
+    def save_azure_document(endpoint: str, key: str) -> dict:
+        if not endpoint and not key:
+            settings_gateway.save_azure_document_settings("", "")
+            return {"success": True, "data": SetupService.azure_document_status()}
+        try:
+            endpoint = normalize_endpoint(endpoint)
+        except ValueError:
+            return {"success": False, "error": "invalid_azure_document_endpoint"}
+        saved_endpoint, saved_key = settings_gateway.get_azure_document_settings()
+        if not key and endpoint == saved_endpoint:
+            key = saved_key
+        if not key:
+            return {"success": False, "error": "azure_document_key_required"}
+        settings_gateway.save_azure_document_settings(endpoint, key)
+        return {"success": True, "data": SetupService.azure_document_status()}
+
     @staticmethod
     def pinecone_status() -> dict:
         key, index, _ = settings_gateway.get_pinecone_settings()

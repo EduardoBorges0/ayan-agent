@@ -3,6 +3,8 @@ from fastapi import APIRouter
 from controller.dependencies import Session
 from controller.errors import data_or_raise
 from data.model.setup_model import (
+    AzureDocumentSetupRequest,
+    AzureDocumentStatus,
     ModelList,
     ModelsRequest,
     PineconeSetupRequest,
@@ -38,3 +40,13 @@ def get_pinecone_setup():
 @router.put("/pinecone", response_model=PineconeStatus)
 async def save_pinecone_setup(body: PineconeSetupRequest):
     return data_or_raise(await SetupService.save_pinecone(body.api_key, body.index))
+
+
+@router.get("/azure-document", response_model=AzureDocumentStatus)
+def get_azure_document_setup():
+    return SetupService.azure_document_status()
+
+
+@router.put("/azure-document", response_model=AzureDocumentStatus)
+def save_azure_document_setup(body: AzureDocumentSetupRequest):
+    return data_or_raise(SetupService.save_azure_document(body.endpoint, body.api_key))

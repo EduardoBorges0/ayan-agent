@@ -5,11 +5,13 @@ from pathlib import Path
 from pydantic import ValidationError
 
 from data.gateway.knowledge_gateway import KnowledgeGateway
+from data.gateway.settings_gateway import get_azure_document_settings
 from data.gateway.openai_gateway import LLMAuthenticationError, LLMUnavailableError, OpenAIGateway
 from data.model.agent_model import AgentReply, AgentTool, ToolCall, ToolContext, ToolOutcome, ToolResult, ToolRound
 from data.model.chat_model import ChatMessage
 from data.model.memory_model import Memory
 from service.agent.computer_tools import COMPUTER_TOOLS
+from service.agent.document_tools import EXTRACT_PDF_TOOL
 from service.agent.knowledge_tools import INDEX_DOCUMENT_TOOL, KNOWLEDGE_TOOLS
 from service.agent.memory_tools import MEMORY_TOOLS
 from service.agent.personality_tools import PERSONALITY_TOOLS, UPDATE_PERSONALITY_TOOL_NAME
@@ -103,6 +105,7 @@ def _build_instructions(
     personality: str,
     memory_summary: str | None = None,
     conversation_summary: str | None = None,
+    pdf_instructions: str = "",
 ) -> str:
     if memories:
         listed = "\n".join(f"[{memory.id}] {memory.content}" for memory in memories)
@@ -115,6 +118,8 @@ def _build_instructions(
     sections.append(memory_block)
     if conversation_summary:
         sections.append(f"Resumo da conversa até agora (mensagens antigas):\n{conversation_summary}")
+    if pdf_instructions:
+        sections.append(pdf_instructions)
     sections.append(f"Personalidade atual:\n{personality}")
     return "\n\n".join(sections)
 
@@ -211,10 +216,32 @@ class AgentService:
         events: list[str] = []
         displays: list[str] = []
         personality = await _current_personality(events)
-        instructions = _build_instructions(
-            memories, context.workspace, personality, memory_summary, conversation_summary
-        )
         tools = [*TOOLS, *context.session_tools]
+        documents = context.documents or context.recent_pdf_documents
+        pdf_instructions = (
+            "Posso salvar a extração de um PDF anexado em Markdown: extração local do texto embutido "
+            "sem tarifa de OCR, ou Azure Document Intelligence Read para PDFs digitalizados, se configurado. "
+            "O Azure recebe o PDF e pode cobrar por página analisada conforme o plano. Se perguntarem pelo preço, "
+            "explica a cobrança por página, sem estimar a tarifa do recurso, e indica "
+            "https://azure.microsoft.com/pt-br/pricing/details/document-intelligence/."
+        )
+        if any(document.path.suffix.lower() == ".pdf" for document in documents.values()):
+            tools.append(EXTRACT_PDF_TOOL)
+            configured = all(get_azure_document_settings())
+            availability = "configurado" if configured else "indisponível até configurar em Configuração → Integrações"
+            pdf_instructions += (
+                "\n\nPDF anexado: usa extract_pdf_markdown para gerar o .md quando pedirem extração. "
+                "A extração local usa o texto embutido e não tem tarifa de OCR. "
+                f"O Azure Document Intelligence está {availability}. Oferece ambos quando perguntarem pelas opções "
+                "ou quando o método for relevante. O Azure Read reconhece texto em imagens, envia o PDF à Microsoft "
+                "e pode cobrar por página conforme o plano. Usa Azure só quando o utilizador pedir explicitamente; "
+                "a ferramenta pede confirmação antes de enviar. Se o texto local estiver ausente, oferece OCR e "
+                "espera o utilizador responder 'Use Azure'. Não indexes no Pinecone salvo se solicitado. "
+                "Quando houver um cartão para download, responde brevemente e não repitas o caminho."
+            )
+        instructions = _build_instructions(
+            memories, context.workspace, personality, memory_summary, conversation_summary, pdf_instructions
+        )
         if KnowledgeGateway.configured():
             tools.extend(KNOWLEDGE_TOOLS)
             if context.documents:
@@ -266,7 +293,7 @@ class AgentService:
                 # A resposta seguinte já deve sair com a personalidade acabada de guardar.
                 personality = await _current_personality(events)
                 instructions = _build_instructions(
-                    memories, context.workspace, personality, memory_summary, conversation_summary
+                    memories, context.workspace, personality, memory_summary, conversation_summary, pdf_instructions
                 )
 
         return {"success": False, "error": "empty_reply"}
